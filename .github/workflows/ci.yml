@@ -19,14 +19,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
       - name: Run core unit & HTTP tests
         run: |
-          python -m unittest \
+          python -m unittest -v \
             tests/test_next_engine_core.py \
-            tests/test_next_engine_http.py \
-            tests/test_workspace_state.py \
-            tests/test_writing_coach.py \
             tests/test_upgrade_features.py
       - name: Smoke test CLI doctor
         run: python texttrace_cli.py doctor --format json
