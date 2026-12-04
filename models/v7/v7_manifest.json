@@ -1,0 +1,15 @@
+{
+  "model_version": "texttrace-v7.1-hybrid-stack",
+  "artifact": "v7_multiview_stack.joblib",
+  "sha256": "94fe437b1e189c0e4b32f8ed729cc82486a5c3a92c386537e3b134acd71fa90c",
+  "size_mb": 4.28,
+  "thresholds": {
+    "strict": 0.7409421548728001,
+    "balanced": 0.5588880770861291,
+    "sensitive": 0.44443660137999397,
+    "high_recall": 0.2201072725339403,
+    "human_low": 0.5641636933636653
+  },
+  "tune_clean_auroc": 0.99557,
+  "tune_flat_auroc": 0.99464
+}

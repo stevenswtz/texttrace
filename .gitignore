@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.DS_Store
+*.sqlite
+*.db
+.env
+models/v8/minilm_l6_v8/
+models/v8/*.joblib
+dist/
+build/

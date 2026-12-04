@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "texttrace"
+version = "0.2.0-alpha.1"
+description = "Local-first writing workspace with explainable paragraph stylometrics, document assessment, and guarded local copyediting."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = [
+    "werkzeug>=3.0",
+    "numpy>=1.26",
+    "scikit-learn>=1.6",
+    "pypdf>=5.0",
+    "reportlab>=4.2",
+]
+
+[project.optional-dependencies]
+streamlit = ["streamlit>=1.41"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+texttrace = "texttrace_cli:main"
+
+[tool.setuptools]
+py-modules = [
+    "texttrace_cli",
+    "texttrace_server",
+    "writing_coach",
+    "writing_report",
+    "document_input",
+    "local_tools",
+    "dataset",
+    "model_io",
+    "pilot_model",
+    "v3_model",
+]
+packages = ["tt_next"]

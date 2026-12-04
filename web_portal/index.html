@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TextTrace AI · Private Multi-Channel Writing Analysis Workspace</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/product.css" />
+  <link rel="icon" href="/mark.svg" />
+  <link rel="stylesheet" href="/workspace.css" />
+  <link rel="stylesheet" href="/design-system.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-views-root">Skip to content</a>
+  <div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-row">
+        <img class="brand-mark" src="/mark.svg" alt="" width="36" height="36">
+        <div class="brand-title">TextTrace <span>AI</span></div>
+      </div>
+      <button class="nav-btn workspace-search" id="open-command-menu" type="button" aria-haspopup="dialog">
+        <span class="nav-btn-left"><span data-icon="search" aria-hidden="true"></span><span>Find a page</span></span><kbd>⌘ K</kbd>
+      </button>
+
+      <div class="nav-group-label">Writing workspace</div>
+      <nav class="nav-list" aria-label="Writing workspace">
+        <button class="nav-btn" data-view="overview" id="nav-overview">
+          <span class="nav-btn-left"><span data-icon="home" aria-hidden="true"></span> <span>Home</span></span>
+        </button>
+        <button class="nav-btn" data-view="detector" id="nav-detector">
+          <span class="nav-btn-left"><span data-icon="file" aria-hidden="true"></span> <span>Editor &amp; detection</span></span>
+        </button>
+        <button class="nav-btn" data-view="reports" id="nav-reports">
+          <span class="nav-btn-left"><span data-icon="file" aria-hidden="true"></span> <span>Scan history</span></span>
+          <span class="nav-badge" id="reports-count-badge">0</span>
+        </button>
+        <button class="nav-btn" data-view="coach" id="nav-coach">
+          <span class="nav-btn-left"><span data-icon="pen" aria-hidden="true"></span> <span>Writing Coach</span></span>
+        </button>
+      </nav>
+
+      <div class="nav-group-label">Analysis</div>
+      <nav class="nav-list" aria-label="Analysis">
+        <button class="nav-btn" data-view="similarity" id="nav-similarity">
+          <span class="nav-btn-left"><span data-icon="compare" aria-hidden="true"></span> <span>Local Similarity</span></span>
+        </button>
+        <button class="nav-btn" data-view="batch" id="nav-batch" data-research-only>
+          <span class="nav-btn-left"><span data-icon="stack" aria-hidden="true"></span> <span>Batch Analysis</span></span>
+        </button>
+        <button class="nav-btn" data-view="benchmarks" id="nav-benchmarks" data-research-only>
+          <span class="nav-btn-left"><span data-icon="lab" aria-hidden="true"></span> <span>Research Lab</span></span>
+        </button>
+        <button class="nav-btn" data-view="human-review" id="nav-human-review" data-research-only>
+          <span class="nav-btn-left"><span data-icon="review" aria-hidden="true"></span> <span>Human Review</span></span>
+        </button>
+      </nav>
+      <div class="sidebar-footer">
+        <nav class="nav-list" aria-label="Application">
+        <button class="nav-btn" data-view="settings" id="nav-settings">
+          <span class="nav-btn-left"><span data-icon="settings" aria-hidden="true"></span> <span>Settings</span></span>
+        </button>
+        <button class="nav-btn" id="nav-more" type="button"><span class="nav-btn-left"><span data-icon="more" aria-hidden="true"></span><span>More</span></span></button>
+        <button class="nav-btn" id="toggle-sidebar" type="button" aria-label="Collapse navigation" aria-controls="sidebar" aria-expanded="true">
+          <span class="nav-btn-left"><span data-icon="panels" aria-hidden="true"></span><span id="toggle-sidebar-label">Collapse navigation</span></span>
+        </button>
+        </nav>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-pills">
+          <button class="mobile-menu-btn" id="mobile-menu-toggle" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">Menu</button>
+          <span class="pill pill-brand" id="breadcrumb-pill">AI Detector</span>
+          <span class="local-indicator">On this device</span>
+          <span class="pill pill-neutral" id="latency-pill" data-research-only>Fast Local Inference</span>
+        </div>
+        <div class="engine-bar" id="engine-controls" data-research-only>
+          <label for="global-engine-select" style="font-size:0.8rem;font-weight:700;color:var(--muted);">Engine</label>
+          <select id="global-engine-select" class="select-ctrl" aria-label="Detection Engine"></select>
+          <select id="global-mode-select" class="select-ctrl" aria-label="Operating Mode"></select>
+        </div>
+      </header>
+
+      <main class="page-container" id="main-views-root" tabindex="-1">
+      </main>
+    </div>
+  </div>
+  <button id="nav-scrim" type="button" hidden tabindex="-1" aria-label="Close navigation"></button>
+  <dialog id="command-menu" class="command-menu" aria-labelledby="command-heading">
+    <div class="command-head"><h2 id="command-heading">Find a page</h2><button class="btn btn-ghost" id="close-command-menu" type="button">Close</button></div>
+    <label for="command-query" class="sr-only">Search pages</label><input id="command-query" type="search" class="input-ctrl" placeholder="Search TextTrace…" autocomplete="off">
+    <div id="command-results" class="command-results"></div><p id="command-empty" class="muted" role="status" hidden>No matching page.</p>
+  </dialog>
+  <script src="/views.js"></script>
+  <script src="/app.js"></script>
+  <script src="/research_charts.js"></script>
+  <script src="/product.js"></script>
+  <script src="/workspace.js"></script>
+  <script type="module" src="/next-workspace.mjs"></script>
+  <script type="module" src="/local-versions.mjs"></script>
+  <script type="module" src="/human-review.mjs"></script>
+  <script defer src="/shell.js"></script>
+</body>
+</html>

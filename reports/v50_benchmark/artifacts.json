@@ -1,0 +1,14 @@
+{
+  "commercial_cleared_manifest_id": "v50_cleared_v1_commercial_cleared_v1_connected_components_v1_acefd15131ca",
+  "corpus_manifest_id": "v50_mega_v1_public_research_v1_connected_components_v1_a594c1782e9d",
+  "corpus_sha256": "a594c1782e9d57fd70c9d5841feb086497a9dcfcd960ab753bc8c3d78f159415",
+  "files": {
+    "v50-concordance-75k.json": "8dbaf0c7cd1d82010de6390ebb97f47bc665e057ee35a5d57134281c0228aab6",
+    "v50-concordance-commercial-55k.json": "6e880217a6822dc02cd48088ca3128579208b9ede8bd54bbfb4d4d6edd888180",
+    "v50-hybrid/fast/v50_concordance_fast.json": "b8382fc08e6dcdf0391f576eb4a978b8f97f5fd7cd56a9011484647274378f64",
+    "v50-hybrid/neural/v50_neural_res.json": "ec5c0e43c5d0d93a566a88f10b5fb1f4782afb95d495de94ffef59103a5ae731",
+    "v50-hybrid/v50_hybrid_meta.json": "f13ea8375cbe2e9b24103236048222b0c7a12ebd6eeff617c41509f7a45d0228"
+  },
+  "generated_at": "2026-11-25T00:56:51.522866+00:00",
+  "schema_version": 1
+}

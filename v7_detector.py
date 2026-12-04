@@ -1,0 +1,195 @@
+"""TextTrace V7.1 Champion Multi-View + Register-Residualized Hybrid Stack Detector.
+
+Fuses two complementary pure-CPU model families on grouped multi-generator splits:
+  A. Fresh V7.1 formatting-invariant views trained on the full 13,155-doc corpus:
+     - Word n-gram (1-3) TF-IDF + L2 Logistic Regression
+     - Char-wb n-gram (3-5) TF-IDF + L2 Logistic Regression
+     - Hard-negative-upweighted Word+Char Linear model (sharpened for <=1% Human FPR)
+     - Nonlinear Stylometric HistGradientBoosting model
+  B. V50 Register-Residualized channels:
+     - z_lex_res, z_frame_res, z_rhythm_res, register_entropy, register_probs, v50_raw
+
+Meta-learner blends domain-routed Logistic Regression + nonlinear HistGradientBoosting
+in logit space, with strict low-FPR operating thresholds locked on a disjoint cutoff split.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+import joblib
+import numpy as np
+from scipy.sparse import hstack
+from scipy.special import expit, logit
+
+from tt_next.explain import compute_stylometrics
+
+ROOT = Path(__file__).resolve().parent
+V7_DIR = ROOT / "models" / "v7"
+V7_MODEL_PATH = V7_DIR / "v7_multiview_stack.joblib"
+V7_MANIFEST_PATH = V7_DIR / "v7_manifest.json"
+
+_UPPER_RE = re.compile(r"[A-Z]")
+_DIGIT_RE = re.compile(r"\d")
+_QUOTE_RE = re.compile(r'["“”\'‘’]')
+_DASH_RE = re.compile(r"[—–-]")
+
+
+def extract_v7_style_features(texts: list[str]) -> np.ndarray:
+    """Deterministic, formatting-resilient stylometric feature matrix (N x 14)."""
+    rows = []
+    for text in texts:
+        t = text or ""
+        n_chars = max(1, len(t))
+        m = compute_stylometrics(t)
+        words = max(1, m["word_count"])
+        sent_cv = m["sentence_length_cv"] if m["sentence_length_cv"] is not None else -0.1
+        avg_word_len = sum(len(w) for w in t.split()) / max(1, len(t.split()))
+        upper_ratio = len(_UPPER_RE.findall(t)) / n_chars
+        digit_ratio = len(_DIGIT_RE.findall(t)) / n_chars
+        quote_ratio = len(_QUOTE_RE.findall(t)) / n_chars
+        dash_ratio = len(_DASH_RE.findall(t)) / n_chars
+        log_words = math.log1p(words)
+        formulaic_per_100w = (len(m["formulaic_hits"]) * 100.0) / words
+        rows.append([
+            log_words,
+            float(m["sentence_count"]),
+            float(m["avg_sentence_words"]),
+            float(sent_cv),
+            float(m["lexical_diversity"]),
+            float(m["trigram_repetition_rate"]),
+            float(len(m["formulaic_hits"])),
+            float(formulaic_per_100w),
+            float(m["punctuation_variety"]),
+            float(avg_word_len),
+            float(upper_ratio),
+            float(digit_ratio),
+            float(quote_ratio),
+            float(dash_ratio),
+        ])
+    return np.asarray(rows, dtype=np.float32)
+
+
+def _safe_logit(p: np.ndarray) -> np.ndarray:
+    return logit(np.clip(np.asarray(p, dtype=np.float64), 1e-6, 1.0 - 1e-6))
+
+
+def extract_v50_channels(texts: list[str], v50_bundle=None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    from v50_detector import score_v50_bundle, v50_style_vector
+    import v50_runtime
+
+    if v50_bundle is None:
+        v50_bundle, _ = v50_runtime.load()
+    raw, known, detail = score_v50_bundle(v50_bundle, texts, return_channels=True)
+    channels = np.column_stack([
+        detail[k] for k in ("z_lex_res", "z_frame_res", "z_rhythm_res", "register_entropy")
+    ])
+    v50_style = np.asarray([v50_style_vector(t) for t in texts], dtype=np.float32)
+    routes = np.asarray(detail["register_probs"], dtype=np.float64)
+    return np.asarray(raw, dtype=np.float64), channels, v50_style, routes
+
+
+def _domain_design(z_scores: np.ndarray, routes: np.ndarray) -> np.ndarray:
+    return np.column_stack([
+        z_scores,
+        (z_scores[:, :, None] * routes[:, None, :]).reshape(len(z_scores), -1),
+    ])
+
+
+def score_v7_bundle(
+    bundle: dict[str, Any],
+    texts: list[str],
+    *,
+    v50_precomputed: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Return calibrated V7.1 ensemble scores and individual channel probabilities."""
+    x_word = bundle["word_vec"].transform(texts)
+    x_char = bundle["char_vec"].transform(texts)
+    x_comb = hstack([x_word, x_char], format="csr")
+    x_style = extract_v7_style_features(texts)
+
+    p_word = bundle["word_lr"].predict_proba(x_word)[:, 1]
+    p_char = bundle["char_lr"].predict_proba(x_char)[:, 1]
+    p_hard = bundle["hard_lr"].predict_proba(x_comb)[:, 1]
+    p_style = bundle["style_hgb"].predict_proba(x_style)[:, 1]
+
+    if v50_precomputed is not None:
+        v50_raw, v50_ch, v50_style, routes = v50_precomputed
+    else:
+        v50_raw, v50_ch, v50_style, routes = extract_v50_channels(texts)
+    p_v50_refit = bundle["v50_refit_lr"].predict_proba(v50_ch)[:, 1]
+    p_v50_hard = bundle["v50_hard_lr"].predict_proba(v50_ch)[:, 1]
+    p_v50_style = bundle["v50_style_lr"].predict_proba(
+        np.column_stack([v50_ch[:, [0, 3]], v50_style])
+    )[:, 1]
+
+    base_p = np.column_stack([
+        v50_raw, p_v50_refit, p_v50_hard, p_v50_style, p_word, p_char, p_hard, p_style
+    ])
+    base_z = _safe_logit(base_p)
+    x_dom = _domain_design(base_z, routes)
+    x_tree = np.column_stack([base_z, v50_ch, routes, x_style])
+
+    meta_lr_p = bundle["meta_domain_lr"].predict_proba(x_dom)[:, 1]
+    meta_hgb_p = bundle["meta_hgb"].predict_proba(x_tree)[:, 1]
+    w_lr = float(bundle.get("blend_weight_lr", 0.7))
+    final_p = expit(w_lr * _safe_logit(meta_lr_p) + (1.0 - w_lr) * _safe_logit(meta_hgb_p))
+
+    channels = {
+        "v50_raw": v50_raw,
+        "v50_refit": p_v50_refit,
+        "v50_hard": p_v50_hard,
+        "word_lr": p_word,
+        "char_lr": p_char,
+        "hard_lr": p_hard,
+        "style_hgb": p_style,
+        "meta_domain_lr": meta_lr_p,
+        "meta_hgb": meta_hgb_p,
+    }
+    return final_p, channels
+
+
+def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> dict[str, Any]:
+    scores, channels = score_v7_bundle(bundle, [text])
+    score = float(scores[0])
+    thresholds = bundle["thresholds"]
+    high_cut = float(thresholds.get(mode, thresholds["strict"]))
+    low_cut = float(thresholds.get("human_low", 0.15))
+
+    if score >= high_cut:
+        label = "AI-like"
+    elif score <= low_cut:
+        label = "Human-like"
+    else:
+        label = "Uncertain"
+
+    return {
+        "result": label,
+        "score": round(score, 6),
+        "threshold_high": round(high_cut, 6),
+        "threshold_low": round(low_cut, 6),
+        "mode": mode,
+        "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
+        "channels": {k: round(float(v[0]), 4) for k, v in channels.items()},
+    }
+
+
+_CACHED_BUNDLE: dict[str, Any] | None = None
+
+
+def load_v7(path: Path = V7_MODEL_PATH) -> dict[str, Any]:
+    global _CACHED_BUNDLE
+    if _CACHED_BUNDLE is None or Path(path) != V7_MODEL_PATH:
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"V7 model artifact not found at {path}")
+        bundle = joblib.load(path)
+        if Path(path) == V7_MODEL_PATH:
+            _CACHED_BUNDLE = bundle
+        return bundle
+    return _CACHED_BUNDLE
+
+
+def v7_available() -> bool:
+    return V7_MODEL_PATH.is_file()
