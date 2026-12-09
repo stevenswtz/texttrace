@@ -2,7 +2,8 @@
 
 Provides transparent, deterministic paragraph signals alongside optional
 per-paragraph document-model assessment without claiming calibrated
-authorship probabilities.
+authorship probabilities. Supports both English and CJK (Chinese/Japanese/Korean)
+prose segmentation and formulaic-cue detection.
 """
 from __future__ import annotations
 
@@ -35,13 +36,50 @@ FORMULAIC_PHRASES = (
     "pivotal",
     "comprehensive",
     "testament",
+    "ever-evolving",
+    "realm of",
+    "foster",
+    "streamline",
+    "leverage",
+)
+
+CJK_FORMULAIC_PHRASES = (
+    "總而言之",
+    "綜上所述",
+    "值得注意的是",
+    "不可否認",
+    "至關重要",
+    "扮演著至關重要的角色",
+    "與此同時",
+    "換句話說",
+    "總的來說",
+    "在當今社會",
+    "顯而易見",
+    "深入探討",
+    "雙刃劍",
+    "不言而喻",
+    "由此可見",
+    "综上所述",
+    "总而言之",
+    "不可否认",
+    "至关重要",
+    "与此同时",
+    "换句话说",
+    "总的来说",
+    "在当今社会",
+    "显而易见",
+    "深入探讨",
+    "双刃剑",
 )
 
 _PHRASE_PATTERNS = [
     (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
     for phrase in FORMULAIC_PHRASES
 ]
-_PUNCT_MARKS = (",", ";", ":", "—", "-", "(", "?", "!")
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+_CJK_SENT_END = re.compile(r"[.!?。！？]+(?:[”’\"'」』）)\]]*)(?=\s|$|[\u3400-\u9fff])")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+(?:[’'-][A-Za-z]+)*")
+_PUNCT_MARKS = (",", ";", ":", "—", "-", "(", "?", "!", "，", "；", "：", "、", "？", "！", "（")
 
 
 def _utf16_table(text: str) -> list[int]:
@@ -53,6 +91,8 @@ def _utf16_table(text: str) -> list[int]:
 
 def _split_sentences(paragraph: str) -> list[str]:
     boundaries = [m.end() for m in END.finditer(paragraph)]
+    if _CJK_CHAR_RE.search(paragraph):
+        boundaries.extend(m.end() for m in _CJK_SENT_END.finditer(paragraph))
     parts: list[str] = []
     last = 0
     for pos in sorted(set(boundaries + [len(paragraph)])):
@@ -63,12 +103,29 @@ def _split_sentences(paragraph: str) -> list[str]:
     return parts or ([paragraph.strip()] if paragraph.strip() else [])
 
 
+def _count_units(text: str, *, is_cjk: bool) -> list[str]:
+    """Tokenize into words (English) or CJK characters + Latin words (CJK prose)."""
+    if not is_cjk:
+        return [w.lower() for w in WORD.findall(text)]
+    units: list[str] = []
+    # Preserve order for n-gram repetition checks
+    for m in re.finditer(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]|[A-Za-z]+(?:[’'-][A-Za-z]+)*", text):
+        units.append(m.group(0).lower())
+    return units
+
+
 def compute_stylometrics(paragraph: str) -> dict:
     """Compute transparent, deterministic stylometric features for a paragraph."""
-    words = [w.lower() for w in WORD.findall(paragraph)]
+    cjk_chars = _CJK_CHAR_RE.findall(paragraph)
+    latin_words = _LATIN_WORD_RE.findall(paragraph)
+    non_space_len = max(1, len(re.sub(r"\s+", "", paragraph)))
+    cjk_ratio = len(cjk_chars) / non_space_len
+    is_cjk = cjk_ratio >= 0.25 and len(cjk_chars) >= len(latin_words)
+
+    words = _count_units(paragraph, is_cjk=is_cjk)
     word_count = len(words)
     sentences = _split_sentences(paragraph)
-    sent_lengths = [len(WORD.findall(s)) for s in sentences if WORD.findall(s)]
+    sent_lengths = [len(_count_units(s, is_cjk=is_cjk)) for s in sentences if _count_units(s, is_cjk=is_cjk)]
     sentence_count = len(sent_lengths)
 
     if sentence_count > 0:
@@ -96,6 +153,10 @@ def compute_stylometrics(paragraph: str) -> dict:
     for phrase, pat in _PHRASE_PATTERNS:
         if pat.search(paragraph):
             formulaic_hits.append(phrase)
+    if is_cjk or cjk_chars:
+        for phrase in CJK_FORMULAIC_PHRASES:
+            if phrase in paragraph:
+                formulaic_hits.append(phrase)
 
     punct_variety = sum(1 for mark in _PUNCT_MARKS if mark in paragraph)
 
@@ -118,6 +179,10 @@ def compute_stylometrics(paragraph: str) -> dict:
         notes.append(f"High lexical variety (type-token ratio {lexical_diversity:.2f}).")
     if trigram_rep_rate >= 0.06:
         notes.append(f"Repeated 3-gram phrasing ({trigram_rep_rate * 100:.1f}%).")
+    if is_cjk:
+        notes.append(
+            "CJK prose detected: stylometric cues are active; neural/classical detectors are primarily calibrated on English."
+        )
 
     return {
         "word_count": word_count,
@@ -128,6 +193,7 @@ def compute_stylometrics(paragraph: str) -> dict:
         "trigram_repetition_rate": round(trigram_rep_rate, 3),
         "formulaic_hits": formulaic_hits,
         "punctuation_variety": punct_variety,
+        "language_script": "cjk" if is_cjk else "latin",
         "evidence_notes": notes,
     }
 
@@ -136,7 +202,7 @@ def analyze_paragraphs(
     text: str,
     *,
     classifier: Callable[[str], dict] | None = None,
-    min_words: int = 80,
+    min_words: int = 25,
 ) -> dict:
     """Split text into paragraphs, attach stylometrics and optional per-paragraph classification."""
     validate(text)
@@ -162,13 +228,25 @@ def analyze_paragraphs(
         status = "insufficient_text"
         classification = None
         model_version = None
+        score = None
+        confidence_band = "insufficient"
 
         if classifier is not None and words >= min_words:
             try:
                 rep = classifier(para)
                 classification = rep.get("result")
                 model_version = rep.get("model_version")
+                raw_score = rep.get("model_risk_score")
+                if raw_score is None:
+                    raw_score = rep.get("score")
+                if isinstance(raw_score, (int, float)) and math.isfinite(raw_score):
+                    score = round(float(raw_score), 4)
                 status = "assessed"
+                confidence_band = "standard" if words >= 80 else "short_passage"
+                if confidence_band == "short_passage":
+                    metrics["evidence_notes"].append(
+                        f"Short paragraph ({words} units): treat classification as directional rather than definitive."
+                    )
             except (ValueError, OSError, RuntimeError):
                 status = "model_unavailable"
 
@@ -190,6 +268,8 @@ def analyze_paragraphs(
                 "preview": preview_text,
                 "status": status,
                 "classification": classification,
+                "score": score,
+                "confidence_band": confidence_band,
                 "model_version": model_version,
                 "min_words": min_words,
                 "stylometrics": metrics,
@@ -212,7 +292,7 @@ def analyze_paragraphs(
         },
         "paragraphs": paragraphs,
         "notice": (
-            "Paragraph stylometrics and per-paragraph Frozen V2 assessments are "
+            "Paragraph stylometrics and per-paragraph model assessments are "
             "assistive evidence, not calibrated authorship probabilities or proof."
         ),
     }

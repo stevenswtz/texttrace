@@ -4,21 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "texttrace"
-version = "0.2.0-alpha.1"
-description = "Local-first writing workspace with explainable paragraph stylometrics, document assessment, and guarded local copyediting."
+version = "0.3.0"
+description = "Local-first writing workspace with explainable paragraph stylometrics, hybrid AI-prose analysis, and guarded local copyediting."
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"
 dependencies = [
     "werkzeug>=3.0",
     "numpy>=1.26",
+    "scipy>=1.11",
     "scikit-learn>=1.6",
+    "joblib>=1.3",
     "pypdf>=5.0",
     "reportlab>=4.2",
 ]
 
 [project.optional-dependencies]
-streamlit = ["streamlit>=1.41"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
@@ -35,6 +36,18 @@ py-modules = [
     "dataset",
     "model_io",
     "pilot_model",
+    "research_pool",
+    "workspace_state",
     "v3_model",
+    "v7_detector",
+    "v8_detector",
+    "v33_runtime",
+    "v37_rhythm_features",
+    "v37_rhythm_guard",
+    "v37_runtime",
+    "v38_detector",
+    "v38_runtime",
+    "v50_detector",
+    "v50_runtime",
 ]
 packages = ["tt_next"]

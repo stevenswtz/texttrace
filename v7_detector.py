@@ -151,29 +151,90 @@ def score_v7_bundle(
     return final_p, channels
 
 
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+(?:['’-][A-Za-z]+)*")
+
+
 def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> dict[str, Any]:
-    scores, channels = score_v7_bundle(bundle, [text])
-    score = float(scores[0])
+    t = text or ""
+    cjk_count = len(_CJK_RE.findall(t))
+    latin_words = _LATIN_WORD_RE.findall(t)
+    non_space = max(1, len(re.sub(r"\s+", "", t)))
+    cjk_ratio = cjk_count / non_space
     thresholds = bundle["thresholds"]
     high_cut = float(thresholds.get(mode, thresholds["strict"]))
     low_cut = float(thresholds.get("human_low", 0.15))
 
-    if score >= high_cut:
-        label = "AI-like"
-    elif score <= low_cut:
-        label = "Human-like"
-    else:
-        label = "Uncertain"
+    # Guard 1: English-calibrated model must not fire all-zero TF-IDF intercept on CJK/non-English prose
+    if cjk_ratio >= 0.25 and cjk_count >= len(latin_words):
+        return {
+            "result": "Uncertain",
+            "score": None,
+            "threshold_high": round(high_cut, 6),
+            "threshold_low": round(low_cut, 6),
+            "mode": mode,
+            "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
+            "language_warning": (
+                "V7.1 is calibrated on English prose. CJK text cannot be scored reliably by the "
+                "English model; use the paragraph stylometrics cues instead."
+            ),
+            "channels": {},
+        }
 
-    return {
+    # Guard 2: Very short English snippets (< 20 words) lack enough signal
+    if len(latin_words) < 20:
+        return {
+            "result": "Uncertain",
+            "score": None,
+            "threshold_high": round(high_cut, 6),
+            "threshold_low": round(low_cut, 6),
+            "mode": mode,
+            "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
+            "short_text_warning": f"Too short for reliable classification ({len(latin_words)} English words; recommend 60+ words).",
+            "channels": {},
+        }
+
+    scores, channels = score_v7_bundle(bundle, [t])
+    score = float(scores[0])
+    ch_vals = {k: round(float(v[0]), 4) for k, v in channels.items()}
+
+    # Guard 3: On short paragraphs (20–59 words), require lexical/char concordance so length-biased
+    # style features don't trigger false positives on casual short human paragraphs.
+    short_note = None
+    if len(latin_words) < 60:
+        short_note = f"Short passage ({len(latin_words)} words): lexical concordance guard applied."
+        lex_agree_ai = (
+            ch_vals["word_lr"] >= 0.65
+            and ch_vals["char_lr"] >= 0.55
+            and ch_vals["hard_lr"] >= 0.55
+        )
+        lex_agree_human = ch_vals["char_lr"] <= 0.40 and ch_vals["hard_lr"] <= 0.40
+        if score >= high_cut and lex_agree_ai:
+            label = "AI-like"
+        elif score <= low_cut or lex_agree_human:
+            label = "Human-like"
+        else:
+            label = "Uncertain"
+    else:
+        if score >= high_cut:
+            label = "AI-like"
+        elif score <= low_cut:
+            label = "Human-like"
+        else:
+            label = "Uncertain"
+
+    out = {
         "result": label,
         "score": round(score, 6),
         "threshold_high": round(high_cut, 6),
         "threshold_low": round(low_cut, 6),
         "mode": mode,
         "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
-        "channels": {k: round(float(v[0]), 4) for k, v in channels.items()},
+        "channels": ch_vals,
     }
+    if short_note:
+        out["short_text_warning"] = short_note
+    return out
 
 
 _CACHED_BUNDLE: dict[str, Any] | None = None

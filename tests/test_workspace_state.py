@@ -1,136 +1,64 @@
-"""Regression tests for Streamlit page lifecycle and source ownership."""
-from streamlit.testing.v1 import AppTest
+"""Regression tests for local workspace state, DOCX extraction, and HTTP report/draft lifecycle."""
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+import tempfile
+from unittest import mock
+
+from werkzeug.test import Client
+from werkzeug.wrappers import Response
 
 from document_input import extract_text
+import texttrace_server as server
 from writing_coach import export_docx
 
 
-class Upload:
-    name = "work.docx"
-    file_id = "fixture-docx"
-
-    def __init__(self, text):
-        self.data = export_docx(text)
-        self.size = len(self.data)
-
-    def getvalue(self):
-        return self.data
+def _client(research: bool = True) -> Client:
+    return Client(server.create_wsgi_app(research_enabled=research), Response)
 
 
-def button(app, label, sidebar=False):
-    area = app.sidebar if sidebar else app
-    return next(control for control in area.button if control.label == label)
+def test_docx_roundtrip_and_extract_endpoint():
+    entered = "First paragraph.\n\nIF ready:\n  Start, then record the result.\n\n" + "test sample " * 40
+    raw_docx = export_docx(entered)
+    extracted = extract_text("work.docx", raw_docx)
+    assert "First paragraph." in extracted
+    assert "Start, then record the result." in extracted
+
+    resp = _client().post(
+        "/api/extract",
+        data={"file": (io.BytesIO(raw_docx), "work.docx")},
+        content_type="multipart/form-data",
+    )
+    assert resp.status_code == 200
+    assert resp.json["text"] == extracted
+    assert resp.json["words"] >= 80
 
 
-def click(app, label, sidebar=False):
-    button(app, label, sidebar).click().run()
-    assert not app.exception
+def test_draft_persistence_and_report_history_lifecycle():
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "workspace.sqlite"
+        with mock.patch.dict(os.environ, {"TEXTTRACE_WORKSPACE_DB": str(db_path)}):
+            c = _client(research=True)
 
+            # Save two drafts and verify update semantics
+            r1 = c.post("/api/drafts", json={"title": "Draft A", "text": "Initial paragraph text."})
+            assert r1.status_code == 201
+            did = r1.json["draft_id"]
 
-def test_docx_handoffs_replacement_and_source_lifetime(monkeypatch):
-    import streamlit as st
+            r2 = c.post("/api/drafts", json={"draft_id": did, "title": "Draft A v2", "text": "Updated text."})
+            assert r2.status_code == 201
+            assert r2.json["draft_id"] == did
+            assert r2.json["title"] == "Draft A v2"
 
-    entered = "First paragraph.\n\nIF ready:\n  Start, then record the result.\n\n" + "test sample " * 60
-    upload = Upload(entered)
-    source = extract_text(upload.name, upload.data)
-    app = AppTest.from_file("app.py", default_timeout=15).run()
+            listed = c.get("/api/drafts?include_text=1")
+            assert listed.status_code == 200
+            assert len(listed.json["drafts"]) == 1
+            assert listed.json["drafts"][0]["text"] == "Updated text."
 
-    app.radio[0].set_value("Upload a document")
-    with monkeypatch.context() as fixture:
-        fixture.setattr(st, "file_uploader", lambda *args, **kwargs: upload)
-        app.run()
-        click(app, "Analyze text")
-    rid = app.session_state["writing_report"]["report_id"]
-    click(app, "Open Writing Coach")
-    assert app.text_area[0].value == source
-    assert app.session_state["coach_baseline"] == source
-    app.text_area[0].set_value("Private revised draft.").run()
-    click(app, "New scan", sidebar=True)
-    assert app.session_state["writing_report"]["report_id"] == rid
-    assert button(app, "Open Writing Coach")
-    click(app, "Open Writing Coach")
-    assert app.text_area[0].value == "Private revised draft."
-    click(app, "Keep current document")
-    assert app.text_area[0].value == "Private revised draft."
-    click(app, "New scan", sidebar=True)
-    click(app, "Open Writing Coach")
-    click(app, "Replace with analyzed text")
-    assert app.text_area[0].value == source
-    click(app, "New scan", sidebar=True)
-    click(app, "Compare in Local Similarity")
-    assert app.text_area[0].value == source
-    app.text_area[0].set_value("My comparison target").run()
-    app.text_area[1].set_value("Keep this reference").run()
-    click(app, "Reports", sidebar=True)
-    click(app, "Compare in Local Similarity")
-    click(app, "Keep current document")
-    assert [item.value for item in app.text_area] == ["My comparison target", "Keep this reference"]
-    click(app, "Clear local workspace", sidebar=True)
-    click(app, "Confirm clear", sidebar=True)
-    assert not app.text_area[0].value and not app.text_area[1].value
-
-
-def test_batch_and_model_settings_are_session_scoped(monkeypatch):
-    import streamlit as st
-
-    upload = Upload("Example prose. " * 60)
-    app = AppTest.from_file("app.py", default_timeout=15).run()
-    click(app, "Batch Analysis", sidebar=True)
-    with monkeypatch.context() as fixture:
-        fixture.setattr(st, "file_uploader", lambda *args, **kwargs: [upload])
-        app.run()
-        click(app, "Analyze batch")
-    click(app, "Settings", sidebar=True)
-    settings = next(widget for widget in app.selectbox if widget.label == "Detection engine in Settings")
-    settings.set_value("v3_cpu").run()
-    assert not app.exception and app.sidebar.selectbox[0].value == "v3_cpu"
-    next(widget for widget in app.radio if widget.label == "Operating mode in Settings").set_value("sensitive").run()
-    assert app.sidebar.radio[0].value == "sensitive"
-    click(app, "Batch Analysis", sidebar=True)
-    assert app.session_state["batch_report"][0][0] == "v2_cpu"
-    assert any("previous batch run" in item.value for item in app.info)
-
-
-def test_coach_upload_loads_once_then_protects_current_draft(monkeypatch):
-    import streamlit as st
-
-    app = AppTest.from_file("app.py", default_timeout=15).run()
-    click(app, "Writing Coach", sidebar=True)
-    upload = Upload("Automatically loaded text.\n\nAnother paragraph.")
-    monkeypatch.setattr(st, "file_uploader", lambda *args, **kwargs: upload)
-    app.run()
-    assert app.text_area[0].value == "Automatically loaded text.\n\nAnother paragraph."
-    app.text_area[0].set_value("Preserve my edit.").run()
-    upload = Upload("A different document.")
-    app.run()
-    assert app.text_area[0].value == "Preserve my edit."
-    click(app, "Keep current draft")
-    assert app.text_area[0].value == "Preserve my edit."
-    upload = Upload("An explicitly accepted replacement.")
-    app.run()
-    click(app, "Replace with upload")
-    assert app.session_state["coach_baseline"] == "An explicitly accepted replacement."
-
-
-def test_qwen_unwraps_only_verified_echoed_context():
-    import json
-
-    from coach_mlx_worker import unwrap_target
-
-    supplied = json.dumps({"target": "Original", "neighboring_text": "Source"})
-    assert unwrap_target('{"target":"Revised","neighboring_text":"Source"}', supplied) == "Revised"
-    changed = '{"target":"Revised","neighboring_text":"Invented"}'
-    assert unwrap_target(changed, supplied) == changed
-
-
-def test_clear_scan_does_not_restore_pasted_text_or_discard_saved_report():
-    app = AppTest.from_file("app.py", default_timeout=15).run()
-    app.text_area[0].set_value("sample document " * 60).run()
-    click(app, "Analyze text")
-    rid = app.session_state["trace_latest_report"]["report_id"]
-    click(app, "Clear document")
-    assert app.text_area[0].value == ""
-    click(app, "Reports", sidebar=True)
-    assert app.session_state["trace_latest_report"]["report_id"] == rid
-    click(app, "New scan", sidebar=True)
-    assert app.text_area[0].value == ""
+            # Clear reports endpoint works cleanly
+            cleared = c.post("/api/reports/clear")
+            assert cleared.status_code == 200
+            assert cleared.json["cleared"] is True
+            assert c.get("/api/reports").json["reports"] == []

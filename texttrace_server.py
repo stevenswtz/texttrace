@@ -31,6 +31,7 @@ from writing_coach import (
     LocalMLX,
     LocalOpenAICompat,
     check_revision,
+    detect_loopback_llm,
     feedback as coach_feedback,
     light_edit,
     paragraph_spans,
@@ -69,6 +70,13 @@ def verified_v2():
 _REPORT_LOCK = threading.Lock()
 _RECENT_REPORTS: "OrderedDict[str, dict]" = OrderedDict()
 MAX_SAVED_REPORTS = 24
+_RUNTIME_LLM_CFG: dict[str, str] = {"url": "", "model": ""}
+
+
+def _active_local_provider():
+    if _RUNTIME_LLM_CFG["url"]:
+        return LocalOpenAICompat(base_url=_RUNTIME_LLM_CFG["url"], model=_RUNTIME_LLM_CFG["model"] or "llama3.2")
+    return resolve_local_provider()
 
 
 def _json_response(payload, status: int = 200) -> Response:
@@ -89,8 +97,11 @@ def _remember_report(report: dict) -> None:
 
 
 def _development_run_status(db_path=None):
-    from research_lab.contracts.paths import DEFAULT_LAB_ROOT
-    from v51_corpus_audit import MANIFESTS
+    try:
+        from research_lab.contracts.paths import DEFAULT_LAB_ROOT
+        from v51_corpus_audit import MANIFESTS
+    except ImportError:
+        return []
 
     path = db_path or DEFAULT_LAB_ROOT / "state.sqlite"
     if path.resolve() != path or not path.is_file():
@@ -145,11 +156,11 @@ def list_engines_catalog() -> dict:
         if V2_PATH.is_file() and avail_fn():
             engines.append({"id": eng_id, "name": eng_name, "experimental": True, "production_default": False, "modes": modes})
     if v7_detector.v7_available():
-        engines.append({
+        engines.insert(0, {
             "id": "v7_multiview",
-            "name": "V7.1 Hybrid Super-Stack (CPU)",
-            "experimental": True,
-            "production_default": False,
+            "name": "V7.1 Hybrid Super-Stack (CPU · Recommended)",
+            "experimental": False,
+            "production_default": True,
             "modes": [
                 {"id": "strict", "label": "Strict (<=0.5% target FPR)"},
                 {"id": "balanced", "label": "Balanced (<=1% target FPR)"},
@@ -158,10 +169,10 @@ def list_engines_catalog() -> dict:
             ],
         })
     if v8_detector.v8_available():
-        engines.append({
+        engines.insert(0, {
             "id": "v8_neural_hybrid",
             "name": "V8 Neural + Classical Hybrid (MiniLM-L6 + V7.1)",
-            "experimental": True,
+            "experimental": False,
             "production_default": False,
             "modes": [
                 {"id": "strict", "label": "Strict (<=0.5% target FPR)"},
@@ -170,7 +181,8 @@ def list_engines_catalog() -> dict:
                 {"id": "high_recall", "label": "High Recall (<=5% target FPR)"},
             ],
         })
-    return {"default_engine": "v2_cpu" if verified_v2() else None, "engines": engines}
+    default_eng = "v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None)
+    return {"default_engine": default_eng, "engines": engines}
 
 
 def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode: str = "balanced", *, remember=True) -> dict:
@@ -210,7 +222,13 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
             "mode": eff,
             "latency_ms": round((perf_counter() - t0) * 1000.0, 2),
         }
-        diagnostics = {"channels": v7_res["channels"], "threshold_high": v7_res["threshold_high"], "threshold_low": v7_res["threshold_low"]}
+        diagnostics = {
+            "channels": v7_res["channels"],
+            "threshold_high": v7_res["threshold_high"],
+            "threshold_low": v7_res["threshold_low"],
+            **({"language_warning": v7_res["language_warning"]} if v7_res.get("language_warning") else {}),
+            **({"short_text_warning": v7_res["short_text_warning"]} if v7_res.get("short_text_warning") else {}),
+        }
     elif engine == "v8_neural_hybrid":
         eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
         v8_res = v8_detector.classify_v8(text, mode=eff)
@@ -246,10 +264,21 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
 
 def _load_benchmarks_payload() -> dict:
     from v50_detector import V50_STYLE_DIM, v38_style_vector
-    from v51_feature_inventory import ordered_features
-    payload: dict = {"production_default": "v2_cpu",
+    try:
+        from v51_feature_inventory import ordered_features
+        features = ordered_features()
+    except ImportError:
+        features = []
+    payload: dict = {"production_default": "v7_multiview" if v7_detector.v7_available() else "v2_cpu",
                      "style_dimensions": {"v38": len(v38_style_vector("")), "v50": V50_STYLE_DIM},
-                     "features": ordered_features()}
+                     "features": features}
+    for key, rel_path in (
+        ("v7_multiview", "reports/v7_multiview/results.json"),
+        ("v8_neural_hybrid", "reports/v8_neural_hybrid/results.json"),
+    ):
+        rp = ROOT / rel_path
+        if rp.is_file() and not rp.is_symlink() and rp.stat().st_size < 350000:
+            payload[key] = json.loads(rp.read_text(encoding="utf-8"))
     diagnostic = ROOT / "reports/v53/research.json"
     if diagnostic.is_file() and not diagnostic.is_symlink() and diagnostic.stat().st_size < 350000:
         payload["v53_research"] = json.loads(diagnostic.read_text(encoding="utf-8"))
@@ -518,7 +547,7 @@ def _handle_coach(req: Request) -> Response:
             ],
         })
     mlx_note = LocalMLX.availability()
-    active_provider = resolve_local_provider()
+    active_provider = _active_local_provider()
     active_note = active_provider.availability()
     return _json_response({
         "paragraph_count": len(paragraphs),
@@ -575,12 +604,20 @@ def _handle_passage(req):
 
 def _handle_paragraphs(req):
     try:
-        _, text = _next_payload(req)
+        data, text = _next_payload(req)
     except ValueError as exc:
         return _json_response({"error": str(exc)}, status=400)
+    default_eng = "v7_multiview" if v7_detector.v7_available() else "v2_cpu"
+    engine = str(data.get("engine") or default_eng)
+    mode = str(data.get("mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid") else "balanced"))
+    raw_min = data.get("min_words")
+    min_words = max(15, min(200, int(raw_min))) if isinstance(raw_min, int) else 25
+
     def _classify(para_text):
-        return run_engine_inference(para_text, "Paragraph", engine="v2_cpu", remember=False)
-    result = explain.analyze_paragraphs(text, classifier=_classify, min_words=MIN_WORDS)
+        return run_engine_inference(para_text, "Paragraph", engine=engine, mode=mode, remember=False)
+    result = explain.analyze_paragraphs(text, classifier=_classify, min_words=min_words)
+    result["engine"] = engine
+    result["mode"] = mode
     return _json_response(result)
 
 
@@ -630,7 +667,7 @@ def _handle_rewrite(req):
             proposal = rewrite.preview(text, start, end, mode=mode, strength=strength, locked=terms,
                                        instructions=instructions)
         else:
-            provider = resolve_local_provider()
+            provider = _active_local_provider()
             if isinstance(provider, LocalOpenAICompat):
                 unavailable = provider.availability()
                 if unavailable:
@@ -640,16 +677,19 @@ def _handle_rewrite(req):
             else:
                 if provider.availability():
                     return _json_response({"error": "The pinned local rewrite model is unavailable. Rules copyedit is available.", "code": "unavailable"}, status=503)
-                import psutil
-                from research_lab.autonomous.cli import lock
-                from research_lab.contracts.paths import DEFAULT_LAB_ROOT
-                generation_lock = DEFAULT_LAB_ROOT / "autonomous_v2/bulk-tier-b-v1/generation.lock"
                 try:
+                    import psutil
+                    from research_lab.autonomous.cli import lock
+                    from research_lab.contracts.paths import DEFAULT_LAB_ROOT
+                    generation_lock = DEFAULT_LAB_ROOT / "autonomous_v2/bulk-tier-b-v1/generation.lock"
                     with lock(generation_lock):
                         if psutil.virtual_memory().available < 4 * 2**30:
                             return _json_response({"error": "The local model needs 4 GiB of available memory. Try later or use rules copyedit.", "code": "resources"}, status=503)
                         proposal = rewrite.preview(text, start, end, mode=mode, strength=strength, locked=terms,
                                                    instructions=instructions, provider=provider)
+                except ImportError:
+                    proposal = rewrite.preview(text, start, end, mode=mode, strength=strength, locked=terms,
+                                               instructions=instructions, provider=provider)
                 except RuntimeError:
                     return _json_response({"error": "Local generation is busy. Try again after the current worker checkpoint.", "code": "busy"}, status=409)
     except CoachError as exc:
@@ -714,11 +754,16 @@ def create_wsgi_app(*, research_enabled=True):
         if path == "/api/research/progress" and req.method == "GET":
             status = ROOT / "reports/v55/run_status.json"
             runs = _development_run_status()
-            from research_lab.autonomous.monitor import aggregate_status
-            from research_lab.contracts.paths import DEFAULT_LAB_ROOT
-            autonomous = aggregate_status(DEFAULT_LAB_ROOT)
-            from research_lab.continuous.monitor import summary as continuous_summary
-            continuous = continuous_summary(DEFAULT_LAB_ROOT)
+            autonomous = None
+            continuous = None
+            try:
+                from research_lab.autonomous.monitor import aggregate_status
+                from research_lab.contracts.paths import DEFAULT_LAB_ROOT
+                autonomous = aggregate_status(DEFAULT_LAB_ROOT)
+                from research_lab.continuous.monitor import summary as continuous_summary
+                continuous = continuous_summary(DEFAULT_LAB_ROOT)
+            except ImportError:
+                pass
             if status.resolve() == status and status.is_file() and status.stat().st_size < 4096:
                 receipt = json.loads(status.read_text(encoding="utf-8"))
                 summary = {key: receipt.get(key) for key in
@@ -766,6 +811,28 @@ def create_wsgi_app(*, research_enabled=True):
             return _handle_rewrite(req)
         if path == "/api/coach" and req.method == "POST":
             return _handle_coach(req)
+        if path == "/api/llm/config" and req.method in ("GET", "POST"):
+            if req.method == "POST":
+                data = req.get_json(silent=True) or {}
+                url = str(data.get("base_url") or "").strip()
+                model = str(data.get("model") or "").strip()
+                if url:
+                    err = LocalOpenAICompat.validate_loopback_url(url)
+                    if err:
+                        return _json_response({"error": err}, status=400)
+                _RUNTIME_LLM_CFG["url"] = url
+                _RUNTIME_LLM_CFG["model"] = model
+            active = _active_local_provider()
+            note = active.availability()
+            detected = detect_loopback_llm() if req.args.get("probe") in ("1", "true") else None
+            return _json_response({
+                "provider": getattr(active, "name", "local"),
+                "ready": note is None,
+                "status": note or "ready",
+                "base_url": _RUNTIME_LLM_CFG["url"] or getattr(active, "base_url", ""),
+                "model": _RUNTIME_LLM_CFG["model"] or getattr(active, "model", ""),
+                "detected": detected,
+            })
 
         rel = "index.html" if path in ("/", "/index.html") else path.lstrip("/")
         if ".." in Path(rel).parts:

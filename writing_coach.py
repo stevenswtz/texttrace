@@ -53,7 +53,20 @@ MARKER = re.compile(r"\[\[KEEP_\d+\]\]")
 EDIT_RULES = (
     (r"\bin order to\b", "to", "Use a shorter expression for purpose."),
     (r"\bdue to the fact that\b", "because", "State the cause directly."),
+    (r"\bin spite of the fact that\b", "although", "Replace wordy concession with 'although'."),
     (r"\bat this point in time\b", "now", "Use a shorter time expression."),
+    (r"\bin the event that\b", "if", "Use 'if' instead of wordy conditional phrasing."),
+    (r"\bfor the purpose of\b", "for", "Use 'for' for a cleaner expression of purpose."),
+    (r"\bhas the ability to\b", "can", "Replace wordy modal phrasing with 'can'."),
+    (r"\bhave the ability to\b", "can", "Replace wordy modal phrasing with 'can'."),
+    (r"\ba large number of\b", "many", "Use a more direct quantifier."),
+    (r"\bin close proximity to\b", "near", "Use 'near' instead of wordy spatial phrasing."),
+    (r"\bmake a decision\b", "decide", "Use the stronger verb directly."),
+    (r"\btake into consideration\b", "consider", "Use the direct verb 'consider'."),
+    (r"\butilize\b", "use", "Prefer plain verb 'use' over 'utilize'."),
+    (r"\butilizes\b", "uses", "Prefer plain verb 'uses' over 'utilizes'."),
+    (r"\butilizing\b", "using", "Prefer plain verb 'using' over 'utilizing'."),
+    (r"\bwith regard to\b", "regarding", "Tighten prepositional phrase."),
     (r"\ba total of\s+(?=\d)", "", "The number already gives the total."),
     (r"\b(the|a|an|of|to)\s+\1\b", r"\1", "Check the adjacent repeated word."),
 )
@@ -379,6 +392,26 @@ class LocalOpenAICompat:
             return content.strip()
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise CoachError("response", "Local OpenAI-compatible endpoint returned an unexpected payload.") from exc
+
+
+def detect_loopback_llm(timeout: float = 0.35) -> dict | None:
+    """Probe common loopback-only OpenAI-compatible servers (Ollama, LM Studio) with a tiny timeout."""
+    from urllib import request as urlrequest, error as urlerror
+    candidates = (
+        ("Ollama (local)", "http://127.0.0.1:11434/v1"),
+        ("LM Studio (local)", "http://127.0.0.1:1234/v1"),
+    )
+    for label, base_url in candidates:
+        try:
+            req = urlrequest.Request(f"{base_url}/models", method="GET")
+            with urlrequest.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+                if models:
+                    return {"label": label, "base_url": base_url, "models": models[:12], "default_model": models[0]}
+        except (urlerror.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+            continue
+    return None
 
 
 def resolve_local_provider():

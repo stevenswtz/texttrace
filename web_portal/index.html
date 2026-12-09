@@ -3,103 +3,328 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TextTrace AI · Private Multi-Channel Writing Analysis Workspace</title>
-  <link rel="stylesheet" href="/styles.css" />
-  <link rel="stylesheet" href="/product.css" />
+  <title>TextTrace · Local Writing Analysis &amp; Guarded Copyediting</title>
   <link rel="icon" href="/mark.svg" />
-  <link rel="stylesheet" href="/workspace.css" />
-  <link rel="stylesheet" href="/design-system.css" />
+  <link rel="stylesheet" href="/portal.css" />
 </head>
 <body>
-  <a class="skip-link" href="#main-views-root">Skip to content</a>
-  <div class="app-layout">
+  <div class="app-shell">
+    <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
-      <div class="brand-row">
-        <img class="brand-mark" src="/mark.svg" alt="" width="36" height="36">
-        <div class="brand-title">TextTrace <span>AI</span></div>
+      <div class="brand">
+        <img src="/mark.svg" alt="" width="28" height="28" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">TextTrace</span>
+          <span class="brand-badge">Local</span>
+        </div>
       </div>
-      <button class="nav-btn workspace-search" id="open-command-menu" type="button" aria-haspopup="dialog">
-        <span class="nav-btn-left"><span data-icon="search" aria-hidden="true"></span><span>Find a page</span></span><kbd>⌘ K</kbd>
-      </button>
 
-      <div class="nav-group-label">Writing workspace</div>
-      <nav class="nav-list" aria-label="Writing workspace">
-        <button class="nav-btn" data-view="overview" id="nav-overview">
-          <span class="nav-btn-left"><span data-icon="home" aria-hidden="true"></span> <span>Home</span></span>
+      <nav class="nav" aria-label="Primary navigation">
+        <button class="nav-item active" data-tab="workspace" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Workspace</span>
         </button>
-        <button class="nav-btn" data-view="detector" id="nav-detector">
-          <span class="nav-btn-left"><span data-icon="file" aria-hidden="true"></span> <span>Editor &amp; detection</span></span>
+        <button class="nav-item" data-tab="coach" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          <span>Writing Coach</span>
         </button>
-        <button class="nav-btn" data-view="reports" id="nav-reports">
-          <span class="nav-btn-left"><span data-icon="file" aria-hidden="true"></span> <span>Scan history</span></span>
-          <span class="nav-badge" id="reports-count-badge">0</span>
+        <button class="nav-item" data-tab="tools" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          <span>Similarity &amp; Batch</span>
         </button>
-        <button class="nav-btn" data-view="coach" id="nav-coach">
-          <span class="nav-btn-left"><span data-icon="pen" aria-hidden="true"></span> <span>Writing Coach</span></span>
+        <button class="nav-item" data-tab="settings" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>History &amp; Settings</span>
+          <span class="nav-count" id="history-count">0</span>
         </button>
       </nav>
 
-      <div class="nav-group-label">Analysis</div>
-      <nav class="nav-list" aria-label="Analysis">
-        <button class="nav-btn" data-view="similarity" id="nav-similarity">
-          <span class="nav-btn-left"><span data-icon="compare" aria-hidden="true"></span> <span>Local Similarity</span></span>
-        </button>
-        <button class="nav-btn" data-view="batch" id="nav-batch" data-research-only>
-          <span class="nav-btn-left"><span data-icon="stack" aria-hidden="true"></span> <span>Batch Analysis</span></span>
-        </button>
-        <button class="nav-btn" data-view="benchmarks" id="nav-benchmarks" data-research-only>
-          <span class="nav-btn-left"><span data-icon="lab" aria-hidden="true"></span> <span>Research Lab</span></span>
-        </button>
-        <button class="nav-btn" data-view="human-review" id="nav-human-review" data-research-only>
-          <span class="nav-btn-left"><span data-icon="review" aria-hidden="true"></span> <span>Human Review</span></span>
-        </button>
-      </nav>
+      <div class="sidebar-section">
+        <div class="sidebar-label">Saved Drafts</div>
+        <div id="drafts-list" class="drafts-list">
+          <div class="empty-hint">No saved drafts yet</div>
+        </div>
+      </div>
+
       <div class="sidebar-footer">
-        <nav class="nav-list" aria-label="Application">
-        <button class="nav-btn" data-view="settings" id="nav-settings">
-          <span class="nav-btn-left"><span data-icon="settings" aria-hidden="true"></span> <span>Settings</span></span>
-        </button>
-        <button class="nav-btn" id="nav-more" type="button"><span class="nav-btn-left"><span data-icon="more" aria-hidden="true"></span><span>More</span></span></button>
-        <button class="nav-btn" id="toggle-sidebar" type="button" aria-label="Collapse navigation" aria-controls="sidebar" aria-expanded="true">
-          <span class="nav-btn-left"><span data-icon="panels" aria-hidden="true"></span><span id="toggle-sidebar-label">Collapse navigation</span></span>
-        </button>
-        </nav>
+        <div class="privacy-pill" title="Runs strictly on 127.0.0.1 — zero cloud calls">
+          <span class="dot-green"></span>
+          <span>100% On-Device · Loopback Only</span>
+        </div>
       </div>
     </aside>
 
-    <div class="main-area">
+    <!-- Main area -->
+    <div class="main">
       <header class="topbar">
-        <div class="topbar-pills">
-          <button class="mobile-menu-btn" id="mobile-menu-toggle" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">Menu</button>
-          <span class="pill pill-brand" id="breadcrumb-pill">AI Detector</span>
-          <span class="local-indicator">On this device</span>
-          <span class="pill pill-neutral" id="latency-pill" data-research-only>Fast Local Inference</span>
+        <div class="topbar-left">
+          <h1 id="page-title" class="page-title">Workspace</h1>
+          <span class="status-pill" id="llm-topbar-status">Rules Copyedit Ready</span>
         </div>
-        <div class="engine-bar" id="engine-controls" data-research-only>
-          <label for="global-engine-select" style="font-size:0.8rem;font-weight:700;color:var(--muted);">Engine</label>
-          <select id="global-engine-select" class="select-ctrl" aria-label="Detection Engine"></select>
-          <select id="global-mode-select" class="select-ctrl" aria-label="Operating Mode"></select>
+        <div class="topbar-right">
+          <label class="ctrl-group">
+            <span class="ctrl-label">Engine</span>
+            <select id="engine-select" class="select"></select>
+          </label>
+          <label class="ctrl-group">
+            <span class="ctrl-label">Mode</span>
+            <select id="mode-select" class="select"></select>
+          </label>
         </div>
       </header>
 
-      <main class="page-container" id="main-views-root" tabindex="-1">
-      </main>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- TAB 1: WORKSPACE -->
+      <section class="tab-panel active" id="tab-workspace">
+        <div class="split-grid">
+          <!-- Left: Editor -->
+          <div class="card editor-card">
+            <div class="card-head">
+              <input id="doc-title" type="text" class="title-input" placeholder="Untitled draft" value="Untitled draft" />
+              <div class="btn-row">
+                <label class="btn btn-ghost btn-sm upload-btn">
+                  <input id="file-upload" type="file" accept=".txt,.md,.docx,.pdf" hidden />
+                  Upload File
+                </label>
+                <button id="btn-sample-en" class="btn btn-ghost btn-sm" type="button">EN Sample</button>
+                <button id="btn-sample-zh" class="btn btn-ghost btn-sm" type="button">中文 Sample</button>
+                <button id="btn-save-draft" class="btn btn-secondary btn-sm" type="button">Save Draft</button>
+              </div>
+            </div>
+
+            <textarea id="editor-text" class="editor-textarea" placeholder="Paste or type text here, or upload a .txt, .md, .docx, or .pdf document…&#10;&#10;Tip: Press ⌘+Enter (or Ctrl+Enter) to run document + paragraph analysis."></textarea>
+
+            <div class="editor-foot">
+              <div class="meta-counts">
+                <span id="count-words">0 words</span>
+                <span>·</span>
+                <span id="count-paras">0 paragraphs</span>
+                <span>·</span>
+                <span id="count-chars">0 chars</span>
+              </div>
+              <div class="btn-row">
+                <button id="btn-clear" class="btn btn-ghost btn-sm" type="button">Clear</button>
+                <button id="btn-to-coach" class="btn btn-secondary btn-sm" type="button">Open in Coach →</button>
+                <button id="btn-analyze" class="btn btn-primary" type="button">Analyze Text</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Results & Paragraph Breakdown -->
+          <div class="results-col">
+            <div class="card verdict-card" id="verdict-card">
+              <div class="empty-state" id="verdict-empty">
+                <div class="empty-icon">✦</div>
+                <h3>Ready to analyze</h3>
+                <p>Paste text or load a sample, then click <strong>Analyze Text</strong> to see calibrated document scoring and paragraph-by-paragraph stylometric evidence.</p>
+              </div>
+
+              <div id="verdict-body" hidden>
+                <div class="verdict-top">
+                  <div>
+                    <div class="eyebrow">Document Assessment</div>
+                    <div class="verdict-row">
+                      <span id="verdict-badge" class="badge badge-neutral">—</span>
+                      <span id="verdict-score" class="score-num"></span>
+                    </div>
+                  </div>
+                  <div class="btn-row">
+                    <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button">JSON</button>
+                    <button id="btn-export-pdf" class="btn btn-secondary btn-sm" type="button">Export PDF</button>
+                  </div>
+                </div>
+
+                <div class="meter-track" id="meter-wrap">
+                  <div class="meter-fill" id="meter-fill" style="width:0%"></div>
+                </div>
+
+                <div id="verdict-warnings" class="warning-box" hidden></div>
+
+                <div class="verdict-meta" id="verdict-meta"></div>
+
+                <div class="disclaimer">
+                  Assistive local signal only — never use as sole proof of authorship.
+                </div>
+              </div>
+            </div>
+
+            <div class="card paras-card">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title">Paragraph Breakdown</h2>
+                  <p class="card-sub" id="paras-summary">Stylometrics &amp; per-paragraph signals appear here.</p>
+                </div>
+              </div>
+              <div id="paras-list" class="paras-list">
+                <div class="empty-hint">Run analysis to inspect each paragraph’s cadence, lexical diversity, and formulaic markers.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: WRITING COACH -->
+      <section class="tab-panel" id="tab-coach">
+        <div class="coach-toolbar card">
+          <div class="coach-controls">
+            <label class="field">
+              <span>Protected Terms (comma-separated — never altered)</span>
+              <input id="locked-terms" type="text" class="input" placeholder="e.g. F1-score, DeBERTa-v3, HKD 500" />
+            </label>
+            <div class="btn-row">
+              <button id="btn-run-coach" class="btn btn-primary" type="button">Review Draft</button>
+              <button id="btn-apply-all-safe" class="btn btn-secondary" type="button" disabled>Apply All Safe Copyedits</button>
+              <button id="btn-undo-edit" class="btn btn-ghost" type="button" disabled>Undo</button>
+            </div>
+          </div>
+          <div class="coach-status-bar" id="coach-llm-banner">
+            Checking local copyedit engine…
+          </div>
+        </div>
+
+        <div class="coach-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Paragraph Review &amp; Deterministic Copyedits</h2>
+                <p class="card-sub">Protected terms, numbers, quotes, and citations are locked via <code>[[KEEP_n]]</code> markers.</p>
+              </div>
+            </div>
+            <div id="coach-results" class="coach-results">
+              <div class="empty-hint">Click <strong>Review Draft</strong> to inspect findings and safe copyedits for your current Workspace text.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Guarded Passage Rewrite</h2>
+                <p class="card-sub">Preview a diff before anything touches your draft.</p>
+              </div>
+            </div>
+            <div class="rewrite-form">
+              <label class="field">
+                <span>Paragraph to rewrite</span>
+                <select id="rewrite-para-select" class="select full-width"></select>
+              </label>
+              <div class="row-2">
+                <label class="field">
+                  <span>Method</span>
+                  <select id="rewrite-method" class="select full-width">
+                    <option value="rules">Rules (Instant)</option>
+                    <option value="local">Local LLM</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Mode</span>
+                  <select id="rewrite-mode" class="select full-width">
+                    <option value="clarity">Clarity</option>
+                    <option value="concise">Concise</option>
+                    <option value="grammar">Grammar</option>
+                    <option value="professional">Professional</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span>Optional instruction (Local LLM only)</span>
+                <input id="rewrite-instructions" type="text" class="input" placeholder="e.g. Keep casual tone, shorten long clauses" />
+              </label>
+              <button id="btn-preview-rewrite" class="btn btn-primary full-width" type="button">Preview Rewrite Diff</button>
+              <div id="rewrite-preview-box" class="rewrite-preview" hidden></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SIMILARITY & BATCH -->
+      <section class="tab-panel" id="tab-tools">
+        <div class="coach-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Local Exact-Match Similarity</h2>
+                <p class="card-sub">Compare your draft against an authorized reference text offline.</p>
+              </div>
+            </div>
+            <div class="rewrite-form">
+              <label class="field">
+                <span>Reference Label</span>
+                <input id="sim-ref-id" type="text" class="input" value="Reference-1" />
+              </label>
+              <label class="field">
+                <span>Authorized Reference Text</span>
+                <textarea id="sim-ref-text" class="textarea-sm" placeholder="Paste reference text to check exact n-gram overlap against your Workspace draft…"></textarea>
+              </label>
+              <button id="btn-run-sim" class="btn btn-primary" type="button">Compare Against Workspace Draft</button>
+              <div id="sim-results" class="results-box"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Batch Document Scanner</h2>
+                <p class="card-sub">Scan multiple `.txt`, `.docx`, or `.pdf` files locally and export CSV.</p>
+              </div>
+            </div>
+            <div class="rewrite-form">
+              <input id="batch-files" type="file" multiple accept=".txt,.md,.docx,.pdf" class="input" />
+              <div class="btn-row">
+                <button id="btn-run-batch" class="btn btn-primary" type="button">Analyze Batch</button>
+                <button id="btn-batch-csv" class="btn btn-secondary" type="button" hidden>Download CSV</button>
+              </div>
+              <div id="batch-results" class="results-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: HISTORY & SETTINGS -->
+      <section class="tab-panel" id="tab-settings">
+        <div class="coach-grid">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Local LLM Configuration</h2>
+                <p class="card-sub">Connect Ollama or LM Studio on loopback (<code>127.0.0.1</code> / <code>localhost</code>).</p>
+              </div>
+              <button id="btn-probe-llm" class="btn btn-secondary btn-sm" type="button">Auto-Detect Local LLM</button>
+            </div>
+            <div class="rewrite-form">
+              <div id="llm-status-detail" class="status-box">Loading…</div>
+              <label class="field">
+                <span>Loopback Base URL</span>
+                <input id="llm-url" type="text" class="input" placeholder="http://127.0.0.1:11434/v1" />
+              </label>
+              <label class="field">
+                <span>Model Name</span>
+                <input id="llm-model" type="text" class="input" placeholder="llama3.2" />
+              </label>
+              <div class="btn-row">
+                <button id="btn-save-llm" class="btn btn-primary" type="button">Save Local LLM</button>
+                <button id="btn-clear-llm" class="btn btn-ghost" type="button">Reset to Default</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">Recent Session Scans</h2>
+                <p class="card-sub">Stored in local server memory only.</p>
+              </div>
+              <button id="btn-clear-history" class="btn btn-ghost btn-sm" type="button">Clear</button>
+            </div>
+            <div id="history-list" class="history-list">
+              <div class="empty-hint">No scans recorded in this session yet.</div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
-  <button id="nav-scrim" type="button" hidden tabindex="-1" aria-label="Close navigation"></button>
-  <dialog id="command-menu" class="command-menu" aria-labelledby="command-heading">
-    <div class="command-head"><h2 id="command-heading">Find a page</h2><button class="btn btn-ghost" id="close-command-menu" type="button">Close</button></div>
-    <label for="command-query" class="sr-only">Search pages</label><input id="command-query" type="search" class="input-ctrl" placeholder="Search TextTrace…" autocomplete="off">
-    <div id="command-results" class="command-results"></div><p id="command-empty" class="muted" role="status" hidden>No matching page.</p>
-  </dialog>
-  <script src="/views.js"></script>
-  <script src="/app.js"></script>
-  <script src="/research_charts.js"></script>
-  <script src="/product.js"></script>
-  <script src="/workspace.js"></script>
-  <script type="module" src="/next-workspace.mjs"></script>
-  <script type="module" src="/local-versions.mjs"></script>
-  <script type="module" src="/human-review.mjs"></script>
-  <script defer src="/shell.js"></script>
+
+  <script src="/portal.js"></script>
 </body>
 </html>

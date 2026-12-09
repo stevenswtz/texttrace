@@ -194,6 +194,42 @@ class V7DetectorTests(unittest.TestCase):
         self.assertTrue(rep["model_version"].startswith("texttrace-v7."))
         self.assertIn("channels", rep["v50_diagnostics"])
 
+    def test_v7_cjk_and_short_human_guards(self):
+        import v7_detector
+        if not v7_detector.v7_available():
+            self.skipTest("V7 artifact not present in this checkout")
+        b = v7_detector.load_v7()
+        # Casual Cantonese must NOT be falsely stamped AI-like
+        zh_human = "今朝返工差啲遲到，落樓買杯凍啡仲要排長龍，結果趕到地鐵門閂前最後一秒先入到車廂。"
+        r_zh = v7_detector.classify_v7(b, zh_human, mode="strict")
+        self.assertEqual(r_zh["result"], "Uncertain")
+        self.assertIn("language_warning", r_zh)
+
+        # Short casual English paragraph (~34w) must NOT be falsely stamped AI-like
+        en_human = (
+            "Wait honestly I just woke up late, grabbed a coffee from the corner shop, "
+            "and barely made the MTR before the doors shut. Today's meeting dragged on "
+            "forever and nobody agreed on the deadline."
+        )
+        r_en = v7_detector.classify_v7(b, en_human, mode="strict")
+        self.assertNotEqual(r_en["result"], "AI-like")
+
+    def test_cjk_stylometrics_and_llm_config_endpoint(self):
+        zh_ai = "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術不言而喻。"
+        m = explain.compute_stylometrics(zh_ai)
+        self.assertEqual(m["language_script"], "cjk")
+        self.assertGreaterEqual(m["word_count"], 35)
+        self.assertGreaterEqual(len(m["formulaic_hits"]), 4)
+
+        client = Client(texttrace_server.create_wsgi_app(research_enabled=True), Response)
+        r_bad = client.post("/api/llm/config", json={"base_url": "https://api.openai.com/v1", "model": "gpt-4o"})
+        self.assertEqual(r_bad.status_code, 400)
+        r_ok = client.post("/api/llm/config", json={"base_url": "http://127.0.0.1:11434/v1", "model": "llama3.2"})
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertTrue(r_ok.get_json()["ready"])
+        # Reset runtime config
+        client.post("/api/llm/config", json={"base_url": "", "model": ""})
+
     def test_v8_neural_hybrid_when_present(self):
         import v8_detector
         if not v8_detector.v8_available():

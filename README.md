@@ -103,12 +103,7 @@ Per-generator strict recall on `tune_clean` (V8): GPT-4 **100%**, OpenAI-Frontie
 ## Development & Tests
 
 ```sh
-.venv/bin/python -m unittest \
-  tests/test_next_engine_core.py \
-  tests/test_next_engine_http.py \
-  tests/test_workspace_state.py \
-  tests/test_writing_coach.py \
-  tests/test_upgrade_features.py
+.venv/bin/python -m pytest -v
 ```
 
 ## License

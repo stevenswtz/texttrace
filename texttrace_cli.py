@@ -66,9 +66,14 @@ def _cmd_check(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    engine = args.engine
+    if engine == "auto":
+        cat = texttrace_server.list_engines_catalog()
+        engine = cat.get("default_engine") or "v2_cpu"
+
     try:
         report = texttrace_server.run_engine_inference(
-            text, label, engine=args.engine, mode=args.mode, remember=False
+            text, label, engine=engine, mode=args.mode, remember=False
         )
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -76,19 +81,21 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
     payload: dict = {
         "source": label,
-        "engine": args.engine,
+        "engine": engine,
+        "mode": args.mode,
         "result": report.get("result"),
+        "score": report.get("model_risk_score"),
         "model_version": report.get("model_version"),
-        "words": report.get("word_count"),
+        "words": report.get("words") if report.get("words") is not None else report.get("word_count"),
         "notice": "Local assistive assessment, not proof of authorship.",
     }
     if args.paragraphs:
         def _classify(para_text: str) -> dict:
             return texttrace_server.run_engine_inference(
-                para_text, "Paragraph", engine="v2_cpu", remember=False
+                para_text, "Paragraph", engine=engine, mode=args.mode, remember=False
             )
         payload["paragraph_analysis"] = explain.analyze_paragraphs(
-            text, classifier=_classify, min_words=MIN_WORDS
+            text, classifier=_classify, min_words=args.min_words
         )
 
     if args.format == "json":
@@ -215,9 +222,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="Analyze a local file (.txt/.md/.docx/.pdf) or stdin ('-')")
     p_check.add_argument("source", help="Path to file or '-' for stdin")
-    p_check.add_argument("--engine", default="v2_cpu", help="Engine ID (e.g. v2_cpu, v7_multiview, v8_neural_hybrid)")
+    p_check.add_argument("--engine", default="auto", help="Engine ID (default: auto -> v7_multiview if available, else v2_cpu)")
     p_check.add_argument("--mode", default="strict", help="Operating mode (e.g. strict, balanced, sensitive)")
     p_check.add_argument("--paragraphs", action="store_true", help="Include paragraph-level stylometrics & assessments")
+    p_check.add_argument("--min-words", type=int, default=25, help="Minimum words/units per paragraph for model assessment (default: 25)")
     p_check.add_argument("--format", choices=("text", "json"), default="text", help="Output format")
     p_check.add_argument("--fail-on-ai", action="store_true", help="Exit with code 2 if result is AI-like")
     p_check.set_defaults(func=_cmd_check)

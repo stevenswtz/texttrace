@@ -1,5 +1,9 @@
+from pathlib import Path
 import json
 import pytest
+
+_HAS_STREAMLIT_APP = (Path(__file__).resolve().parent.parent / "app.py").is_file()
+_NEED_STREAMLIT_APP = pytest.mark.skipif(not _HAS_STREAMLIT_APP, reason="Legacy Streamlit app.py removed in favor of Web Portal")
 from streamlit.testing.v1 import AppTest
 
 from writing_coach import LEVELS, MAX_PASSAGE, check_revision, diff_html, feedback, paragraph_spans, suggest
@@ -66,6 +70,7 @@ def test_custom_protection_negation_paragraphs_and_html_escape():
     assert "<del " in rendered and "<ins " in rendered
 
 
+@_NEED_STREAMLIT_APP
 def test_streamlit_preview_reject_accept_undo_clear():
     app = AppTest.from_file("app.py", default_timeout=15).run()
     assert app.sidebar.selectbox[0].value == "v2_cpu"
@@ -88,6 +93,7 @@ def test_streamlit_preview_reject_accept_undo_clear():
     assert not app.exception and not app.text_area[0].value
 
 
+@_NEED_STREAMLIT_APP
 def test_streamlit_upload_switch_and_load(monkeypatch):
     import streamlit as st
 
@@ -123,6 +129,7 @@ def test_structural_lead_selection_preserves_exact_details():
     assert json.loads(provider.calls[0][1])["target"].startswith("The queue needs")
 
 
+@_NEED_STREAMLIT_APP
 def test_streamlit_structural_review_required():
     app = AppTest.from_file("app.py", default_timeout=15).run()
     app.sidebar.selectbox[1].set_value("Writing Coach").run()
@@ -179,6 +186,7 @@ def test_chunking_and_plain_docx_roundtrip():
     assert extract_text("draft.docx", export_docx(source)) == source
 
 
+@_NEED_STREAMLIT_APP
 def test_streamlit_batch_approval_offsets_rejection_and_workspace_undo():
     app = AppTest.from_file("app.py", default_timeout=15).run()
     next(b for b in app.sidebar.button if b.label == "Writing Coach").click().run()

@@ -111,9 +111,10 @@ def test_mixed_boundary_overlap_uses_half_open_source_regions():
 def test_rewrite_memory_checked_after_taking_shared_lock(monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
+    import pytest
 
-    import psutil
-    from research_lab.autonomous import cli
+    psutil = pytest.importorskip("psutil")
+    cli = pytest.importorskip("research_lab.autonomous.cli")
 
     inside_lock = False
 
@@ -171,10 +172,26 @@ def test_custom_editing_preference_keeps_guardrails_and_word_diff():
 
 def test_worker_only_unwraps_an_unchanged_editing_preference():
     import json
-    from coach_mlx_worker import unwrap_target
+    import pytest
+    unwrap_target = pytest.importorskip("coach_mlx_worker").unwrap_target
 
     request = json.dumps({"target":"The sensors was installed.", "editing_preference":"Use formal prose."})
     valid = json.dumps({"target":"The sensors were installed.", "editing_preference":"Use formal prose."})
     changed = json.dumps({"target":"The sensors were installed.", "editing_preference":"Change the date."})
     assert unwrap_target(valid, request) == "The sensors were installed."
     assert unwrap_target(changed, request) == changed
+
+
+def test_benchmarks_and_research_progress_do_not_crash_without_private_lab():
+    c = client(research_enabled=True)
+    r_bench = c.get("/api/benchmarks")
+    assert r_bench.status_code == 200
+    assert "production_default" in r_bench.json
+
+    r_prog = c.get("/api/research/progress")
+    assert r_prog.status_code == 200
+    assert "runs" in r_prog.json
+
+    r_health = c.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json["status"] == "ok"
