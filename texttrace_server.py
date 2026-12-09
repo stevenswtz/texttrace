@@ -249,6 +249,8 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
     if out.get("engine") != engine:
         raise ValueError("The selected engine is unavailable. Select another engine explicitly.")
     report = create_report(out["classification"], out["model_version"], doc_name, words, out, text)
+    if report.get("model_risk_score") is None and isinstance(out.get("score"), (int, float)):
+        report["model_risk_score"] = round(float(out["score"]), 4)
     if engine == "v2_cpu":
         spec, _ = load_pilot(V2_PATH)
         report["threshold_description"] = (

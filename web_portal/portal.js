@@ -1,17 +1,26 @@
-/* TextTrace v0.4 — Flagship Detect & Humanize Local Controller */
+/* TextTrace — Apple × Grammarly × Turnitin Interactive Controller */
 (() => {
   "use strict";
 
-  const SAMPLE_MIXED =
-    "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. In conclusion, leveraging these innovative solutions fosters enhanced productivity.\n\n" +
-    "Honestly, I spilled iced coffee on my notes five minutes before the 9 a.m. standup, so half my sprint checklist turned into a brown smudge. Still, we tracked down the bug—a stale cache key was breaking pagination on older iPhones. Five-line fix, two unit tests, shipped before lunch.";
-
-  const SAMPLE_AI =
-    "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. Moreover, leveraging these innovative solutions fosters enhanced productivity and streamlined workflows across diverse domains. In conclusion, teams must implement robust strategies to navigate this ever-evolving landscape.";
-
-  const SAMPLE_ZH =
-    "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術對教育與職場的影響不言而喻。與此同時，這也是一把雙刃劍，我們必須審慎面對。\n\n" +
-    "今朝返工差啲遲到，落樓買杯凍啡仲要排長龍，結果趕到地鐵門閂前最後一秒先入到車廂。上到公司開會又傾咗成個鐘都未定到 deadline，真係好想快啲放工。";
+  const SAMPLES = {
+    mixed: {
+      title: "Mixed English Sample",
+      text:
+        "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. In conclusion, leveraging these innovative solutions fosters enhanced productivity.\n\n" +
+        "Honestly, I spilled iced coffee on my notes five minutes before the 9 a.m. standup, so half my sprint checklist turned into a brown smudge. Still, we tracked down the bug—a stale cache key was breaking pagination on older iPhones. Five-line fix, two unit tests, shipped before lunch.",
+    },
+    ai: {
+      title: "AI Essay Sample",
+      text:
+        "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. Moreover, leveraging these innovative solutions fosters enhanced productivity and streamlined workflows across diverse domains. In conclusion, teams must implement robust strategies to navigate this ever-evolving landscape.",
+    },
+    zh: {
+      title: "中文／廣東話測試",
+      text:
+        "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術對教育與職場的影響不言而喻。與此同時，這也是一把雙刃劍，我們必須審慎面對並制定完善的應對策略。\n\n" +
+        "今朝返工差啲遲到，落樓買杯凍啡仲要排長龍，結果趕到地鐵門閂前最後一秒先入到車廂。上到公司開會又傾咗成個鐘都未定到 deadline，真係好想快啲放工。",
+    },
+  };
 
   const state = {
     engines: [],
@@ -19,14 +28,14 @@
     currentDraftId: null,
     lastReport: null,
     lastParagraphs: null,
-    lastCoach: null,
     lastBatchCsv: "",
-    undoStack: [],
     humMode: "deep",
     humImp: "subtle",
     humEngine: "cpu",
     humSeed: 1,
-    lastHum: null,
+    activeParaIdx: null,
+    popSeed: 1,
+    popRewrite: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -46,7 +55,7 @@
     el.textContent = msg;
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
   }
 
   async function api(path, opts = {}) {
@@ -61,13 +70,6 @@
     return res;
   }
 
-  function badgeClass(label) {
-    if (label === "AI-like") return "badge-ai";
-    if (label === "Human-like") return "badge-human";
-    if (label === "Uncertain") return "badge-uncertain";
-    return "badge-neutral";
-  }
-
   function clsKey(label) {
     if (label === "AI-like") return "ai";
     if (label === "Human-like") return "human";
@@ -75,35 +77,83 @@
     return "";
   }
 
+  function friendlyVerdict(label) {
+    if (label === "AI-like") return "Likely AI-written";
+    if (label === "Human-like") return "Likely Human";
+    if (label === "Uncertain") return "Mixed / Uncertain";
+    return "Not enough text";
+  }
+
+  function friendlyTag(label) {
+    if (label === "AI-like") return "AI-like";
+    if (label === "Human-like") return "Human";
+    if (label === "Uncertain") return "Uncertain";
+    return "Short";
+  }
+
+  /* ============================================================
+     MODALS, DRAWER & POPOVERS
+     ============================================================ */
+  function closeMenus() {
+    $("samples-popover").hidden = true;
+    $("export-popover").hidden = true;
+  }
+
+  function closeInlinePopover() {
+    $("inline-popover").hidden = true;
+    state.activeParaIdx = null;
+    state.popRewrite = null;
+    document.querySelectorAll(".hl-block.selected").forEach((el) => el.classList.remove("selected"));
+  }
+
+  function openModal(id) {
+    closeMenus();
+    closeInlinePopover();
+    document.querySelectorAll(".modal").forEach((m) => (m.hidden = true));
+    $("modal-backdrop").hidden = false;
+    $(id).hidden = false;
+  }
+
+  function closeAllModals() {
+    $("modal-backdrop").hidden = true;
+    document.querySelectorAll(".modal").forEach((m) => (m.hidden = true));
+  }
+
+  function openDrawer() {
+    closeMenus();
+    closeInlinePopover();
+    $("drawer-backdrop").hidden = false;
+    $("history-drawer").hidden = false;
+    loadDrafts();
+    loadHistory();
+  }
+
+  function closeDrawer() {
+    $("drawer-backdrop").hidden = true;
+    $("history-drawer").hidden = true;
+  }
+
   /* Theme */
   function initTheme() {
-    const saved = localStorage.getItem("tt_theme") || "light";
-    document.documentElement.setAttribute("data-theme", saved);
+    document.documentElement.setAttribute("data-theme", localStorage.getItem("tt_theme") || "light");
   }
   function toggleTheme() {
-    const cur = document.documentElement.getAttribute("data-theme") || "light";
-    const next = cur === "dark" ? "light" : "dark";
+    const next = (document.documentElement.getAttribute("data-theme") || "light") === "dark" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("tt_theme", next);
   }
 
-  /* Navigation */
+  /* Top Mode Switcher */
   function switchTab(tab) {
-    document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-    if (tab === "humanize") {
-      if (!$("hum-input").value.trim() && $("editor-text").value.trim()) {
-        $("hum-input").value = $("editor-text").value;
-      }
-    }
-    if (tab === "settings") {
-      loadDrafts();
-      loadHistory();
-      loadLlmConfig(false);
+    closeMenus();
+    closeInlinePopover();
+    document.querySelectorAll(".mode-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
+    if (tab === "rewrite" && !$("hum-input").value.trim() && $("editor-text").value.trim()) {
+      $("hum-input").value = $("editor-text").value;
     }
   }
 
-  /* Counts */
   function updateCounts() {
     const text = $("editor-text").value;
     const trimmed = text.trim();
@@ -111,9 +161,8 @@
     const latin = (trimmed.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g) || []).length;
     const units = cjk > latin ? cjk + latin : latin;
     const paras = trimmed ? trimmed.split(/\r?\n[ \t]*\r?\n+/).filter((p) => p.trim()).length : 0;
-    $("count-words").textContent = cjk > latin ? `${units} chars/words` : `${units} words`;
+    $("count-words").textContent = cjk > latin ? `${units} characters` : `${units} ${units === 1 ? "word" : "words"}`;
     $("count-paras").textContent = `${paras} ${paras === 1 ? "paragraph" : "paragraphs"}`;
-    $("count-chars").textContent = `${text.length.toLocaleString()} chars`;
   }
 
   /* Engines */
@@ -122,14 +171,13 @@
       const cat = await api("/api/engines");
       state.engines = cat.engines || [];
       state.defaultEngine = cat.default_engine || (state.engines[0] && state.engines[0].id);
-      const engSel = $("engine-select");
-      engSel.innerHTML = state.engines
+      $("engine-select").innerHTML = state.engines
         .map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`)
         .join("");
-      if (state.defaultEngine) engSel.value = state.defaultEngine;
+      if (state.defaultEngine) $("engine-select").value = state.defaultEngine;
       syncModes();
     } catch (err) {
-      showToast(`Engine load failed: ${err.message}`);
+      showToast(err.message);
     }
   }
 
@@ -141,26 +189,42 @@
       .join("");
   }
 
-  /* =========================================================
-     DETECT WORKFLOW
-     ========================================================= */
-  function setEditorView(mode) {
-    const isHl = mode === "highlights";
-    $("view-edit-btn").classList.toggle("active", !isHl);
-    $("view-hl-btn").classList.toggle("active", isHl);
-    $("editor-text").hidden = isHl;
-    $("highlight-view").hidden = !isHl;
+  /* ============================================================
+     CHECK WORKFLOW + GRAMMARLY INLINE HIGHLIGHTS
+     ============================================================ */
+  function setCanvasMode(mode) {
+    const isInspect = mode === "inspect";
+    $("btn-mode-edit").classList.toggle("active", !isInspect);
+    $("btn-mode-inspect").classList.toggle("active", isInspect);
+    $("editor-text").hidden = isInspect;
+    $("inspect-canvas").hidden = !isInspect;
+    if (!isInspect) closeInlinePopover();
   }
 
-  async function runAnalysis() {
+  function underlineFormulaic(rawText, hits) {
+    let html = esc(rawText);
+    if (!hits || !hits.length) return html;
+    const sorted = [...new Set(hits)].sort((a, b) => b.length - a.length);
+    for (const phrase of sorted) {
+      const escaped = esc(phrase).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(${escaped})`, "gi");
+      html = html.replace(re, '<span class="hl-phrase">$1</span>');
+    }
+    return html;
+  }
+
+  async function runCheck() {
     const text = $("editor-text").value;
-    if (!text.trim()) return showToast("Paste or upload text first");
-    const engine = $("engine-select").value;
-    const mode = $("mode-select").value;
-    const docName = $("doc-title").value.trim() || "Untitled draft";
+    if (!text.trim()) return showToast("Paste or write some text first");
+    closeInlinePopover();
+    const engine = $("engine-select").value || state.defaultEngine || "v7_multiview";
+    const mode = $("mode-select").value || "strict";
+    const docName = $("doc-title").value.trim() || "Untitled Document";
+
     const btn = $("btn-analyze");
     btn.disabled = true;
-    btn.textContent = "Analyzing…";
+    btn.textContent = "Checking…";
+
     try {
       const [report, paras] = await Promise.all([
         api("/api/analyze", {
@@ -176,177 +240,275 @@
       ]);
       state.lastReport = report;
       state.lastParagraphs = paras;
-      renderVerdict(report);
-      renderParagraphs(paras, text);
-      renderHighlightView(paras, text);
-      $("view-hl-btn").disabled = false;
+      renderScoreRing(report, paras);
+      renderInspectCanvas(paras, text);
+      renderPassagesRail(paras);
+      renderBreakdownModal(report);
+      $("btn-mode-inspect").disabled = false;
+      setCanvasMode("inspect");
       loadHistory();
     } catch (err) {
-      showToast(`Analysis error: ${err.message}`);
+      showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Analyze Text";
+      btn.textContent = "Check Text";
     }
   }
 
-  function renderVerdict(report) {
-    $("verdict-empty").hidden = true;
-    $("verdict-body").hidden = false;
+  function renderScoreRing(report, paras) {
+    $("score-empty").hidden = true;
+    $("score-result").hidden = false;
 
-    const badge = $("verdict-badge");
-    badge.className = `badge ${badgeClass(report.result)}`;
-    badge.textContent = report.result || "Uncertain";
-
+    const key = clsKey(report.result);
     const score = report.model_risk_score;
-    const gaugeWrap = $("gauge-wrap");
-    const gaugeFill = $("gauge-fill");
+    const arc = $("ring-arc");
+    const circ = 264;
+    arc.setAttribute("class", `ring-fg ${key}`);
+
     if (typeof score === "number" && Number.isFinite(score)) {
-      $("verdict-score").textContent = `${(score * 100).toFixed(1)}%`;
-      gaugeWrap.hidden = false;
-      gaugeFill.style.width = `${Math.max(4, Math.min(100, score * 100))}%`;
-      gaugeFill.className = `gauge-fill ${clsKey(report.result)}`;
+      const pct = Math.round(score * 100);
+      $("ring-pct").textContent = `${pct}%`;
+      arc.style.strokeDashoffset = String(circ * (1 - Math.max(0.04, Math.min(1, score))));
     } else {
-      $("verdict-score").textContent = "";
-      gaugeWrap.hidden = true;
+      $("ring-pct").textContent = "—";
+      arc.style.strokeDashoffset = String(circ);
+    }
+
+    $("verdict-label").textContent = friendlyVerdict(report.result);
+    const s = (paras && paras.summary) || {};
+    const total = (paras && paras.paragraph_count) || 0;
+    if (s.mixed_signal) {
+      $("verdict-desc").textContent = `${s.ai_like_paragraphs} of ${total} passages show AI patterns · ${s.human_like_paragraphs} read human.`;
+    } else if (s.ai_like_paragraphs > 0) {
+      $("verdict-desc").textContent = `${s.ai_like_paragraphs} of ${total} ${total === 1 ? "passage shows" : "passages show"} strong AI patterns.`;
+    } else if (s.human_like_paragraphs > 0) {
+      $("verdict-desc").textContent = `${s.human_like_paragraphs} of ${total} ${total === 1 ? "passage reads" : "passages read"} like natural human writing.`;
+    } else {
+      $("verdict-desc").textContent = "Add a little more text for a higher-confidence signal.";
     }
 
     const diag = report.v50_diagnostics || {};
-    const warnings = [];
-    if (diag.language_warning) warnings.push(diag.language_warning);
-    if (diag.short_text_warning) warnings.push(diag.short_text_warning);
-    const warnBox = $("verdict-warnings");
-    if (warnings.length) {
-      warnBox.hidden = false;
-      warnBox.textContent = warnings.join(" ");
+    const warns = [diag.language_warning, diag.short_text_warning].filter(Boolean);
+    const notice = $("verdict-notice");
+    if (warns.length) {
+      notice.hidden = false;
+      notice.textContent = warns.join(" ");
     } else {
-      warnBox.hidden = true;
+      notice.hidden = true;
     }
-
-    // Channel breakdown bars (English V7.1 or Chinese CJK v1)
-    const ch = diag.channels || {};
-    const chKeys = [
-      ["word_lr", "Word Lexical"],
-      ["char_lr", "Subword Char"],
-      ["hard_lr", "Hard-Neg Linear"],
-      ["style_hgb", "Stylometric"],
-      ["cjk_char_lr", "CJK Char N-Gram"],
-      ["cjk_style_hgb", "CJK Stylometric"],
-      ["cjk_cliche_cue", "CJK Cliché Cues"],
-    ].filter(([k]) => typeof ch[k] === "number");
-
-    if (chKeys.length) {
-      $("channels-box").hidden = false;
-      $("channels-grid").innerHTML = chKeys
-        .map(([k, label]) => {
-          const pct = Math.round(ch[k] * 100);
-          return `
-            <div class="ch-row">
-              <div class="ch-top"><span>${esc(label)}</span><span>${pct}%</span></div>
-              <div class="ch-bar"><div class="ch-fill" style="width:${pct}%"></div></div>
-            </div>`;
-        })
-        .join("");
-    } else {
-      $("channels-box").hidden = true;
-    }
-
-    const bits = [
-      `Model: ${report.model_version || report.model_name || "local"}`,
-      report.latency_ms != null ? `${report.latency_ms} ms` : null,
-      report.words != null ? `${report.words} tokens` : null,
-    ].filter(Boolean);
-    $("verdict-meta").innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join("");
   }
 
-  function sendToHumanizer(snippet) {
-    $("hum-input").value = snippet;
-    state.humSeed = 1;
-    switchTab("humanize");
-    runHumanize();
-  }
-
-  function renderHighlightView(pa, fullText) {
-    const box = $("highlight-view");
+  function renderInspectCanvas(pa, fullText) {
+    const canvas = $("inspect-canvas");
     const paras = pa.paragraphs || [];
     if (!paras.length) {
-      box.innerHTML = '<div class="muted-hint">No paragraphs found.</div>';
+      canvas.innerHTML = '<p class="empty-note">No passages found.</p>';
       return;
     }
-    box.innerHTML = paras
-      .map((p) => {
+    canvas.innerHTML = paras
+      .map((p, idx) => {
         const raw = fullText.slice(p.start_utf16, p.end_utf16);
         const key = clsKey(p.classification);
-        const scoreStr = typeof p.score === "number" ? ` · ${(p.score * 100).toFixed(0)}%` : "";
-        return `
-          <div class="hl-para ${key}">
-            <div>${esc(raw)}</div>
-            <div class="hl-para-foot">
-              <span><strong>P${p.index}</strong> · ${esc(p.classification || p.status)}${esc(scoreStr)}</span>
-              <button class="chip-btn" data-hl-hum="${p.index - 1}" type="button">Humanize P${p.index} →</button>
-            </div>
-          </div>`;
+        const hits = (p.stylometrics && p.stylometrics.formulaic_hits) || [];
+        return `<div class="hl-block ${key}" data-pidx="${idx}" tabindex="0">${underlineFormulaic(raw, hits)}</div>`;
       })
       .join("");
-    box.querySelectorAll("[data-hl-hum]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = paras[Number(btn.dataset.hlHum)];
-        if (p) sendToHumanizer(fullText.slice(p.start_utf16, p.end_utf16));
+
+    canvas.querySelectorAll(".hl-block").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openInlinePopover(Number(el.dataset.pidx), el);
       });
     });
   }
 
-  function renderParagraphs(pa, fullText) {
-    const s = pa.summary || {};
-    $("paras-summary").textContent =
-      `${pa.paragraph_count} paragraph(s) · ${s.ai_like_paragraphs || 0} AI-like · ${s.human_like_paragraphs || 0} Human-like` +
-      (s.mixed_signal ? " · Mixed signal" : "");
-
-    const list = $("paras-list");
+  function renderPassagesRail(pa) {
     const paras = pa.paragraphs || [];
+    $("passages-count").textContent = String(paras.length);
+    const list = $("passages-list");
     if (!paras.length) {
-      list.innerHTML = '<div class="muted-hint">No paragraphs detected.</div>';
+      list.innerHTML = '<p class="empty-note">No passages detected.</p>';
       return;
     }
     list.innerHTML = paras
-      .map((p) => {
-        const m = p.stylometrics || {};
-        const cls = p.classification || (p.status === "insufficient_text" ? "Short (<25w)" : p.status);
-        const scoreStr = typeof p.score === "number" ? ` · ${(p.score * 100).toFixed(0)}%` : "";
-        const chips = [
-          `${m.word_count || 0} ${m.language_script === "cjk" ? "units" : "words"}`,
-          `${m.sentence_count || 0} sents`,
-          m.sentence_length_cv != null ? `CV ${m.sentence_length_cv}` : null,
-          `TTR ${m.lexical_diversity ?? "—"}`,
-          m.formulaic_hits && m.formulaic_hits.length ? `${m.formulaic_hits.length} formulaic cues` : null,
-        ].filter(Boolean);
-        const notes = (m.evidence_notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+      .map((p, idx) => {
+        const key = clsKey(p.classification);
+        const scoreStr = typeof p.score === "number" ? ` · ${Math.round(p.score * 100)}%` : "";
         return `
-          <div class="para-item">
-            <div class="para-head">
-              <strong>Paragraph ${p.index}</strong>
-              <div class="btn-group">
-                <span class="badge ${badgeClass(p.classification)}">${esc(cls)}${esc(scoreStr)}</span>
-                <button class="chip-btn" data-para-hum="${p.index - 1}" type="button">Humanize →</button>
-              </div>
+          <div class="passage-card" data-jump-pidx="${idx}">
+            <div class="passage-top">
+              <span class="passage-num">Passage ${p.index}</span>
+              <span class="status-tag ${key}">${esc(friendlyTag(p.classification))}${esc(scoreStr)}</span>
             </div>
-            <p class="para-preview">${esc(p.preview)}</p>
-            <div class="metrics-row">${chips.map((c) => `<span class="metric-chip">${esc(c)}</span>`).join("")}</div>
-            ${notes ? `<ul class="notes-list">${notes}</ul>` : ""}
+            <p class="passage-text">${esc(p.preview)}</p>
           </div>`;
       })
       .join("");
-    list.querySelectorAll("[data-para-hum]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const p = paras[Number(btn.dataset.paraHum)];
-        if (p) sendToHumanizer(fullText.slice(p.start_utf16, p.end_utf16));
+
+    list.querySelectorAll("[data-jump-pidx]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const idx = Number(card.dataset.jumpPidx);
+        setCanvasMode("inspect");
+        const target = $("inspect-canvas").querySelector(`[data-pidx="${idx}"]`);
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          setTimeout(() => openInlinePopover(idx, target), 180);
+        }
       });
     });
   }
 
-  /* =========================================================
-     HUMANIZE STUDIO WORKFLOW
-     ========================================================= */
-  function setHumOutputView(mode) {
+  function openInlinePopover(idx, anchorEl) {
+    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
+    const p = paras[idx];
+    if (!p) return;
+
+    document.querySelectorAll(".hl-block.selected").forEach((el) => el.classList.remove("selected"));
+    anchorEl.classList.add("selected");
+
+    state.activeParaIdx = idx;
+    state.popSeed = 1;
+    state.popRewrite = null;
+
+    const key = clsKey(p.classification);
+    const scoreStr = typeof p.score === "number" ? ` · ${Math.round(p.score * 100)}%` : "";
+    $("pop-tag").className = `status-tag ${key}`;
+    $("pop-tag").textContent = `${friendlyTag(p.classification)}${scoreStr}`;
+
+    const m = p.stylometrics || {};
+    $("pop-meta").textContent = `${m.word_count || 0} ${m.language_script === "cjk" ? "chars" : "words"}`;
+
+    const hits = m.formulaic_hits || [];
+    if (hits.length) {
+      $("pop-reason").textContent = `Contains common AI phrases (${hits.slice(0, 3).join(", ")}). Rewriting will vary the wording and rhythm.`;
+    } else if (p.classification === "AI-like") {
+      $("pop-reason").textContent = "Sentence rhythm and phrasing patterns closely resemble AI-generated text.";
+    } else if (p.classification === "Human-like") {
+      $("pop-reason").textContent = "Reads naturally with varied human phrasing. You can still polish or rewrite it if you like.";
+    } else {
+      $("pop-reason").textContent = "Mixed or short passage. Click below to generate a natural human rewrite.";
+    }
+
+    $("pop-preview-area").hidden = true;
+    $("pop-rewrite-btn").hidden = false;
+    $("pop-rewrite-btn").disabled = false;
+    $("pop-rewrite-btn").textContent = "Rewrite this passage";
+    $("pop-retry-btn").hidden = true;
+    $("pop-accept-btn").hidden = true;
+
+    const pop = $("inline-popover");
+    pop.hidden = false;
+
+    const rect = anchorEl.getBoundingClientRect();
+    const popW = Math.min(440, window.innerWidth - 32);
+    let left = Math.min(window.innerWidth - popW - 16, Math.max(16, rect.left + 16));
+    let top = rect.bottom + 10;
+    if (top + 280 > window.innerHeight) {
+      top = Math.max(76, rect.top - 260);
+    }
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  async function runInlineRewrite() {
+    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
+    const p = paras[state.activeParaIdx];
+    if (!p) return;
+    const fullText = $("editor-text").value;
+    const snippet = fullText.slice(p.start_utf16, p.end_utf16);
+
+    const btn = $("pop-rewrite-btn");
+    btn.disabled = true;
+    btn.textContent = "Rewriting…";
+    try {
+      const res = await api("/api/humanize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: snippet,
+          mode: state.humMode,
+          imperfections: state.humImp,
+          seed: state.popSeed,
+          rescan: false,
+        }),
+      });
+      state.popRewrite = res.humanized;
+      const diffHtml = (res.diff || [])
+        .map((d) => {
+          if (d.op === "equal") return esc(d.after);
+          let out = "";
+          if (d.before) out += `<del class="diff-del">${esc(d.before)}</del>`;
+          if (d.after) out += `<ins class="diff-ins">${esc(d.after)}</ins>`;
+          return out;
+        })
+        .join("");
+      $("pop-diff").innerHTML = diffHtml || esc(res.humanized);
+      $("pop-preview-area").hidden = false;
+      btn.hidden = true;
+      $("pop-retry-btn").hidden = false;
+      $("pop-accept-btn").hidden = false;
+      // Keep expanded popover fully inside the viewport so action buttons are always reachable
+      const pop = $("inline-popover");
+      const curTop = parseFloat(pop.style.top) || 80;
+      const maxTop = Math.max(76, window.innerHeight - pop.offsetHeight - 16);
+      if (curTop > maxTop) pop.style.top = `${maxTop}px`;
+    } catch (err) {
+      showToast(err.message);
+      btn.disabled = false;
+      btn.textContent = "Rewrite this passage";
+    }
+  }
+
+  function acceptInlineRewrite() {
+    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
+    const p = paras[state.activeParaIdx];
+    if (!p || !state.popRewrite) return;
+    const fullText = $("editor-text").value;
+    $("editor-text").value = fullText.slice(0, p.start_utf16) + state.popRewrite + fullText.slice(p.end_utf16);
+    updateCounts();
+    closeInlinePopover();
+    showToast("Replaced passage · Re-checking…");
+    runCheck();
+  }
+
+  function renderBreakdownModal(report) {
+    const diag = report.v50_diagnostics || {};
+    const ch = diag.channels || {};
+    const labels = [
+      ["word_lr", "Word Choice Patterns"],
+      ["char_lr", "Character & Phrasing Patterns"],
+      ["hard_lr", "High-Precision Classifier"],
+      ["style_hgb", "Sentence Rhythm & Style"],
+      ["cjk_char_lr", "Chinese Phrasing Model"],
+      ["cjk_style_hgb", "Chinese Sentence Rhythm"],
+      ["cjk_cliche_cue", "Formulaic Chinese Phrases"],
+    ].filter(([k]) => typeof ch[k] === "number");
+
+    $("modal-channels").innerHTML = labels.length
+      ? labels
+          .map(([k, name]) => {
+            const pct = Math.round(ch[k] * 100);
+            return `
+              <div class="sig-row">
+                <div class="sig-top"><span>${esc(name)}</span><strong>${pct}%</strong></div>
+                <div class="sig-track"><div class="sig-fill" style="width:${pct}%"></div></div>
+              </div>`;
+          })
+          .join("")
+      : '<p class="empty-note">Detailed channel scores are not available for this engine.</p>';
+
+    const meta = [
+      `Model: ${report.model_version || report.model_name || "Local"}`,
+      report.latency_ms != null ? `Check time: ${report.latency_ms} ms` : null,
+      report.words != null ? `Analyzed tokens: ${report.words}` : null,
+    ].filter(Boolean);
+    $("modal-meta-info").innerHTML = meta.map((line) => `<div>${esc(line)}</div>`).join("");
+  }
+
+  /* ============================================================
+     REWRITE STUDIO
+     ============================================================ */
+  function setHumView(mode) {
     const isDiff = mode === "diff";
     $("hum-view-clean").classList.toggle("active", !isDiff);
     $("hum-view-diff").classList.toggle("active", isDiff);
@@ -356,14 +518,11 @@
 
   async function runHumanize() {
     const text = $("hum-input").value;
-    if (!text.trim()) return showToast("Paste text into Original Text first");
-    const locked = $("hum-locked")
-      .value.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (!text.trim()) return showToast("Paste text in Original first");
+    const locked = $("hum-locked").value.split(",").map((s) => s.trim()).filter(Boolean);
     const btn = $("btn-run-humanize");
     btn.disabled = true;
-    btn.textContent = "Humanizing…";
+    btn.textContent = "Rewriting…";
 
     try {
       const res = await api("/api/humanize", {
@@ -378,18 +537,16 @@
           use_llm: state.humEngine === "llm",
           instructions: $("hum-instructions").value.trim(),
           rescan: true,
-          engine: $("engine-select").value,
-          detect_mode: $("mode-select").value,
+          engine: $("engine-select").value || state.defaultEngine || "v7_multiview",
+          detect_mode: $("mode-select").value || "strict",
         }),
       });
-      state.lastHum = res;
       $("hum-output").value = res.humanized || "";
       $("btn-hum-variation").disabled = false;
       $("btn-hum-copy").disabled = false;
       $("btn-hum-apply").disabled = false;
       $("hum-view-diff").disabled = false;
 
-      // Render word diff
       const diffHtml = (res.diff || [])
         .map((d) => {
           if (d.op === "equal") return esc(d.after);
@@ -401,152 +558,51 @@
         .join("");
       $("hum-diff-view").innerHTML = diffHtml || esc(res.humanized);
 
-      // Render Before -> After score badges
       const rs = res.rescan;
       if (rs) {
-        const bScore = typeof rs.before_score === "number" ? ` · ${(rs.before_score * 100).toFixed(0)}%` : "";
-        const aScore = typeof rs.after_score === "number" ? ` · ${(rs.after_score * 100).toFixed(0)}%` : "";
-        $("hum-before-badge").className = `badge ${badgeClass(rs.before_result)}`;
-        $("hum-before-badge").textContent = `Before: ${rs.before_result || "—"}${bScore}`;
-        $("hum-after-badge").className = `badge ${badgeClass(rs.after_result)}`;
-        $("hum-after-badge").textContent = `After: ${rs.after_result || "—"}${aScore}`;
-      } else {
-        $("hum-after-badge").className = "badge badge-neutral";
-        $("hum-after-badge").textContent = res.changed ? "Rewritten" : "No changes";
+        const bPct = typeof rs.before_score === "number" ? ` · ${Math.round(rs.before_score * 100)}%` : "";
+        const aPct = typeof rs.after_score === "number" ? ` · ${Math.round(rs.after_score * 100)}%` : "";
+        $("hum-before-pill").className = `status-tag ${clsKey(rs.before_result)}`;
+        $("hum-before-pill").textContent = `${friendlyTag(rs.before_result)}${bPct}`;
+        $("hum-after-pill").className = `status-tag ${clsKey(rs.after_result)}`;
+        $("hum-after-pill").textContent = `${friendlyTag(rs.after_result)}${aPct}`;
       }
 
-      // Changes chips
-      const chBox = $("hum-changes");
+      const bar = $("hum-summary-bar");
       if (res.changes_summary && res.changes_summary.length) {
-        chBox.hidden = false;
-        chBox.innerHTML = res.changes_summary.map((c) => `<span class="change-chip">${esc(c)}</span>`).join("");
+        bar.hidden = false;
+        bar.innerHTML = res.changes_summary.map((c) => `<span class="summary-chip">${esc(c)}</span>`).join("");
       } else {
-        chBox.hidden = true;
-      }
-
-      const notesBox = $("hum-notes");
-      if (res.safety_notes && res.safety_notes.length) {
-        notesBox.hidden = false;
-        notesBox.textContent = res.safety_notes.join(" ");
-      } else {
-        notesBox.hidden = true;
+        bar.hidden = true;
       }
     } catch (err) {
       showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Humanize & Re-Scan";
+      btn.textContent = "Rewrite & Re-check";
     }
   }
 
-  /* =========================================================
-     COACH, TOOLS, SETTINGS & HISTORY
-     ========================================================= */
-  async function runCoach() {
-    const text = $("editor-text").value;
-    if (!text.trim()) return showToast("Add text in the Detect tab first");
-    try {
-      const data = await api("/api/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      state.lastCoach = data;
-      const root = $("coach-results");
-      root.innerHTML = (data.paragraphs || [])
-        .map((p) => {
-          const findings = (p.findings || [])
-            .map((f) => `<div style="font-size:12.5px;margin-top:4px"><strong>${esc(f.passage)}</strong> — ${esc(f.reason)} <span style="color:var(--ink-3)">(${esc(f.revision)})</span></div>`)
-            .join("");
-          const hasEdit = p.light_revision && p.light_revision !== p.original;
-          return `
-            <div class="para-item">
-              <div class="para-head">
-                <strong>Paragraph ${p.index} (${p.words}w)</strong>
-                ${hasEdit ? `<button class="btn btn-secondary btn-sm" data-coach-apply="${p.index - 1}" type="button">Apply Safe Copyedit</button>` : '<span class="metric-chip">Clean</span>'}
-              </div>
-              ${findings || '<div class="muted-hint">No rule findings.</div>'}
-            </div>`;
-        })
-        .join("");
-      root.querySelectorAll("[data-coach-apply]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const p = state.lastCoach.paragraphs[Number(btn.dataset.coachApply)];
-          const ta = $("editor-text");
-          if (p && p.light_revision && ta.value.includes(p.original)) {
-            state.undoStack.push(ta.value);
-            $("btn-undo-edit").disabled = false;
-            ta.value = ta.value.replace(p.original, p.light_revision);
-            updateCounts();
-            showToast("Applied safe copyedit");
-            runCoach();
-          }
-        });
-      });
-    } catch (err) {
-      showToast(err.message);
-    }
-  }
-
-  async function runSimilarity() {
-    const doc = $("editor-text").value;
-    const ref = $("sim-ref-text").value;
-    const refId = $("sim-ref-id").value.trim() || "Reference-1";
-    if (!doc.trim() || !ref.trim()) return showToast("Provide both Draft text and Reference text");
-    try {
-      const data = await api("/api/similarity", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ document: doc, reference: ref, reference_id: refId, minimum_words: 8 }),
-      });
-      $("sim-results").innerHTML = !data.hit_count
-        ? '<div class="status-box">No exact overlapping passages (≥ 8 words) found.</div>'
-        : `<div class="status-box"><strong>${data.hit_count}</strong> exact overlap(s) with ${esc(data.reference_id)}</div>`;
-    } catch (err) {
-      showToast(err.message);
-    }
-  }
-
-  async function runBatch() {
-    const files = $("batch-files").files;
-    if (!files || !files.length) return showToast("Select files first");
-    const fd = new FormData();
-    for (const f of files) fd.append("files", f);
-    fd.append("engine", $("engine-select").value);
-    fd.append("mode", $("mode-select").value);
-    try {
-      const data = await api("/api/batch", { method: "POST", body: fd });
-      state.lastBatchCsv = data.csv || "";
-      $("btn-batch-csv").hidden = !state.lastBatchCsv;
-      $("batch-results").innerHTML = (data.rows || [])
-        .map(
-          (r) => `
-          <div class="list-row" style="margin-top:6px">
-            <span><strong>${esc(r.filename)}</strong> (${r.words ?? 0}w)</span>
-            <span class="badge ${badgeClass(r.classification)}">${esc(r.classification || r.error || r.status)}</span>
-          </div>`
-        )
-        .join("");
-    } catch (err) {
-      showToast(err.message);
-    }
-  }
-
+  /* ============================================================
+     DRAFTS, HISTORY, TOOLS & SETTINGS
+     ============================================================ */
   async function loadDrafts() {
     try {
       const data = await api("/api/drafts");
       const list = $("drafts-list");
       const drafts = data.drafts || [];
       if (!drafts.length) {
-        list.innerHTML = '<div class="muted-hint">No saved drafts yet.</div>';
+        list.innerHTML = '<p class="empty-note">No saved drafts yet.</p>';
         return;
       }
       list.innerHTML = drafts
         .map(
           (d) => `
-          <div class="list-row">
-            <span style="cursor:pointer;flex:1" data-open-draft="${esc(d.draft_id)}"><strong>${esc(d.title || "Untitled")}</strong></span>
-            <button class="btn btn-ghost btn-sm" data-del-draft="${esc(d.draft_id)}" type="button">Delete</button>
+          <div class="list-card">
+            <div class="list-card-main" data-open-draft="${esc(d.draft_id)}">
+              <div class="list-card-title">${esc(d.title || "Untitled")}</div>
+            </div>
+            <button class="btn-subtle" data-del-draft="${esc(d.draft_id)}" type="button">Delete</button>
           </div>`
         )
         .join("");
@@ -554,11 +610,13 @@
         el.addEventListener("click", async () => {
           const full = await api(`/api/drafts/${encodeURIComponent(el.dataset.openDraft)}`);
           state.currentDraftId = full.draft_id;
-          $("doc-title").value = full.title || "Untitled draft";
+          $("doc-title").value = full.title || "Untitled Document";
           $("editor-text").value = full.text || "";
+          setCanvasMode("edit");
           updateCounts();
-          switchTab("detect");
-          showToast(`Loaded "${full.title || "Untitled"}"`);
+          closeDrawer();
+          switchTab("check");
+          showToast(`Opened "${full.title || "Untitled"}"`);
         });
       });
       list.querySelectorAll("[data-del-draft]").forEach((btn) => {
@@ -572,7 +630,7 @@
   }
 
   async function saveDraft() {
-    const title = $("doc-title").value.trim() || "Untitled draft";
+    const title = $("doc-title").value.trim() || "Untitled Document";
     const text = $("editor-text").value;
     if (!text.trim()) return showToast("Nothing to save");
     try {
@@ -582,7 +640,7 @@
         body: JSON.stringify({ draft_id: state.currentDraftId, title, text }),
       });
       state.currentDraftId = saved.draft_id;
-      showToast("Saved locally to SQLite");
+      showToast("Draft saved");
     } catch (err) {
       showToast(err.message);
     }
@@ -595,18 +653,18 @@
       $("history-count").textContent = String(items.length);
       const list = $("history-list");
       if (!items.length) {
-        list.innerHTML = '<div class="muted-hint">No scans yet in this session.</div>';
+        list.innerHTML = '<p class="empty-note">No checks yet in this session.</p>';
         return;
       }
       list.innerHTML = items
         .map(
           (r) => `
-          <div class="list-row">
-            <div>
-              <strong>${esc(r.document || r.document_name || "Document")}</strong>
-              <div style="font-size:12px;color:var(--ink-3)">${esc(r.model_version || r.model_name)} · ${r.words ?? 0} tokens</div>
+          <div class="list-card">
+            <div class="list-card-main">
+              <div class="list-card-title">${esc(r.document || r.document_name || "Document")}</div>
+              <div class="list-card-sub">${r.words ?? 0} tokens</div>
             </div>
-            <span class="badge ${badgeClass(r.result)}">${esc(r.result)}</span>
+            <span class="status-tag ${clsKey(r.result)}">${esc(friendlyTag(r.result))}</span>
           </div>`
         )
         .join("");
@@ -618,15 +676,15 @@
       const data = await api(`/api/llm/config${probe ? "?probe=1" : ""}`);
       $("llm-url").value = data.base_url || "";
       $("llm-model").value = data.model || "";
-      let html = `<strong>Active:</strong> ${esc(data.provider)} (${data.ready ? "Ready" : esc(data.status)})`;
+      let html = `<strong>Active:</strong> ${esc(data.provider)} (${data.ready ? "Ready" : "Rules / CPU active"})`;
       if (data.detected) {
-        html += `<br/><strong>Detected:</strong> ${esc(data.detected.label)} at <code>${esc(data.detected.base_url)}</code>`;
+        html += `<br/>Detected ${esc(data.detected.label)} at <code>${esc(data.detected.base_url)}</code>`;
         if (!$("llm-url").value) {
           $("llm-url").value = data.detected.base_url;
           $("llm-model").value = data.detected.default_model;
         }
       } else if (probe) {
-        html += "<br/>No running Ollama (11434) or LM Studio (1234) found on loopback.";
+        html += "<br/>No running Ollama or LM Studio detected on this Mac.";
       }
       $("llm-status-detail").innerHTML = html;
     } catch (_) {}
@@ -642,75 +700,169 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      showToast(clear ? "Reset local LLM config" : "Saved local LLM config");
+      showToast(clear ? "Reset local LLM" : "Saved local LLM");
       loadLlmConfig(false);
     } catch (err) {
       showToast(err.message);
     }
   }
 
-  /* Bind events */
+  async function runSimilarity() {
+    const doc = $("editor-text").value;
+    const ref = $("sim-ref-text").value;
+    const refId = $("sim-ref-id").value.trim() || "Reference-1";
+    if (!doc.trim() || !ref.trim()) return showToast("Provide both document and reference text");
+    try {
+      const data = await api("/api/similarity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ document: doc, reference: ref, reference_id: refId, minimum_words: 8 }),
+      });
+      $("sim-results").innerHTML = !data.hit_count
+        ? '<div class="status-banner">No exact overlapping passages (≥ 8 words) found.</div>'
+        : `<div class="status-banner"><strong>${data.hit_count}</strong> overlapping passage(s) found.</div>`;
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function runBatch() {
+    const files = $("batch-files").files;
+    if (!files || !files.length) return showToast("Select files first");
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f);
+    fd.append("engine", $("engine-select").value || "v7_multiview");
+    fd.append("mode", $("mode-select").value || "strict");
+    try {
+      const data = await api("/api/batch", { method: "POST", body: fd });
+      state.lastBatchCsv = data.csv || "";
+      $("btn-batch-csv").hidden = !state.lastBatchCsv;
+      $("batch-results").innerHTML = (data.rows || [])
+        .map(
+          (r) => `
+          <div class="list-card" style="margin-top:8px">
+            <div class="list-card-title">${esc(r.filename)}</div>
+            <span class="status-tag ${clsKey(r.classification)}">${esc(friendlyTag(r.classification) || r.status)}</span>
+          </div>`
+        )
+        .join("");
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  /* ============================================================
+     EVENTS
+     ============================================================ */
   function bindEvents() {
-    document.querySelectorAll(".seg-btn").forEach((b) =>
+    document.querySelectorAll(".mode-tab").forEach((b) =>
       b.addEventListener("click", () => switchTab(b.dataset.tab))
     );
     $("btn-theme").addEventListener("click", toggleTheme);
-    $("engine-select").addEventListener("change", syncModes);
 
+    // Drawer & Modals
+    $("btn-open-drawer").addEventListener("click", openDrawer);
+    $("btn-close-drawer").addEventListener("click", closeDrawer);
+    $("drawer-backdrop").addEventListener("click", closeDrawer);
+
+    $("btn-open-tools").addEventListener("click", () => openModal("modal-tools"));
+    $("btn-open-settings").addEventListener("click", () => {
+      openModal("modal-settings");
+      loadLlmConfig(false);
+    });
+    $("btn-open-breakdown").addEventListener("click", () => openModal("modal-breakdown"));
+    $("btn-open-rewrite-opts").addEventListener("click", () => openModal("modal-rewrite-opts"));
+    $("modal-backdrop").addEventListener("click", closeAllModals);
+    document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", closeAllModals));
+
+    // Popover menus
+    $("btn-samples-menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = $("samples-popover");
+      const willOpen = pop.hidden;
+      closeMenus();
+      pop.hidden = !willOpen;
+    });
+    $("btn-export-menu").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const pop = $("export-popover");
+      const willOpen = pop.hidden;
+      closeMenus();
+      pop.hidden = !willOpen;
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".popover-anchor")) closeMenus();
+      if (!e.target.closest("#inline-popover") && !e.target.closest(".hl-block") && !e.target.closest(".passage-card")) {
+        closeInlinePopover();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeMenus();
+        closeInlinePopover();
+        closeDrawer();
+        closeAllModals();
+      }
+    });
+
+    // Samples
+    document.querySelectorAll("[data-sample]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const s = SAMPLES[btn.dataset.sample];
+        if (!s) return;
+        $("doc-title").value = s.title;
+        $("editor-text").value = s.text;
+        closeMenus();
+        setCanvasMode("edit");
+        updateCounts();
+        runCheck();
+      })
+    );
+
+    // Editor & Canvas
+    $("btn-mode-edit").addEventListener("click", () => setCanvasMode("edit"));
+    $("btn-mode-inspect").addEventListener("click", () => setCanvasMode("inspect"));
     $("editor-text").addEventListener("input", () => {
       updateCounts();
-      $("view-hl-btn").disabled = true;
+      $("btn-mode-inspect").disabled = true;
     });
     $("editor-text").addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        runAnalysis();
+        runCheck();
       }
     });
-
-    $("view-edit-btn").addEventListener("click", () => setEditorView("edit"));
-    $("view-hl-btn").addEventListener("click", () => setEditorView("highlights"));
-
-    $("btn-sample-mixed").addEventListener("click", () => {
-      $("doc-title").value = "Mixed AI + Human Sample";
-      $("editor-text").value = SAMPLE_MIXED;
-      setEditorView("edit");
-      updateCounts();
-      runAnalysis();
-    });
-    $("btn-sample-ai").addEventListener("click", () => {
-      $("doc-title").value = "Pure AI Essay Sample";
-      $("editor-text").value = SAMPLE_AI;
-      setEditorView("edit");
-      updateCounts();
-      runAnalysis();
-    });
-    $("btn-sample-zh").addEventListener("click", () => {
-      $("doc-title").value = "中文／廣東話測試";
-      $("editor-text").value = SAMPLE_ZH;
-      setEditorView("edit");
-      updateCounts();
-      runAnalysis();
-    });
+    $("btn-analyze").addEventListener("click", runCheck);
+    $("btn-save-draft").addEventListener("click", saveDraft);
     $("btn-clear").addEventListener("click", () => {
       $("editor-text").value = "";
       state.currentDraftId = null;
-      setEditorView("edit");
-      $("view-hl-btn").disabled = true;
+      setCanvasMode("edit");
+      $("btn-mode-inspect").disabled = true;
       updateCounts();
-      $("verdict-empty").hidden = false;
-      $("verdict-body").hidden = true;
-      $("paras-list").innerHTML = '<div class="muted-hint">Run analysis to inspect paragraphs.</div>';
+      $("score-empty").hidden = false;
+      $("score-result").hidden = true;
+      $("passages-count").textContent = "0";
+      $("passages-list").innerHTML = '<p class="empty-note">Click any highlighted passage to inspect why it was flagged and rewrite it in place.</p>';
+    });
+    $("btn-check-to-rewrite").addEventListener("click", () => {
+      if (!$("editor-text").value.trim()) return showToast("Add text first");
+      $("hum-input").value = $("editor-text").value;
+      state.humSeed = 1;
+      switchTab("rewrite");
+      runHumanize();
     });
 
-    $("btn-save-draft").addEventListener("click", saveDraft);
-    $("btn-analyze").addEventListener("click", runAnalysis);
-    $("btn-to-humanize").addEventListener("click", () => {
-      const txt = $("editor-text").value.trim();
-      if (!txt) return showToast("Add text first");
-      sendToHumanizer($("editor-text").value);
+    // Inline popover actions
+    $("pop-close").addEventListener("click", closeInlinePopover);
+    $("pop-rewrite-btn").addEventListener("click", runInlineRewrite);
+    $("pop-retry-btn").addEventListener("click", () => {
+      state.popSeed += 1;
+      runInlineRewrite();
     });
+    $("pop-accept-btn").addEventListener("click", acceptInlineRewrite);
 
+    // File upload & export
     $("file-upload").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -720,9 +872,9 @@
         const data = await api("/api/extract", { method: "POST", body: fd });
         $("doc-title").value = file.name;
         $("editor-text").value = data.text || "";
-        setEditorView("edit");
+        setCanvasMode("edit");
         updateCounts();
-        showToast(`Imported ${file.name}`);
+        showToast(`Loaded ${file.name}`);
       } catch (err) {
         showToast(err.message);
       }
@@ -730,17 +882,16 @@
     });
 
     $("btn-export-json").addEventListener("click", () => {
+      closeMenus();
       if (!state.lastReport) return;
-      const blob = new Blob(
-        [JSON.stringify({ report: state.lastReport, paragraphs: state.lastParagraphs }, null, 2)],
-        { type: "application/json" }
-      );
+      const blob = new Blob([JSON.stringify({ report: state.lastReport, paragraphs: state.lastParagraphs }, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `texttrace-${(state.lastReport.report_id || "report").slice(0, 8)}.json`;
       a.click();
     });
     $("btn-export-pdf").addEventListener("click", async () => {
+      closeMenus();
       if (!state.lastReport) return;
       try {
         const res = await api("/api/report/pdf", {
@@ -757,27 +908,26 @@
       }
     });
 
-    // Humanizer controls
-    $("hum-mode-group").querySelectorAll(".pill-opt").forEach((b) =>
+    // Rewrite controls
+    $("hum-mode-group").querySelectorAll(".pill-seg-btn").forEach((b) =>
       b.addEventListener("click", () => {
         state.humMode = b.dataset.hmode;
-        $("hum-mode-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+        $("hum-mode-group").querySelectorAll(".pill-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
       })
     );
-    $("hum-imp-group").querySelectorAll(".pill-opt").forEach((b) =>
+    $("hum-imp-group").querySelectorAll(".pill-seg-btn").forEach((b) =>
       b.addEventListener("click", () => {
         state.humImp = b.dataset.himp;
-        $("hum-imp-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+        $("hum-imp-group").querySelectorAll(".pill-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
       })
     );
-    $("hum-eng-group").querySelectorAll(".pill-opt").forEach((b) =>
+    $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((b) =>
       b.addEventListener("click", () => {
         state.humEngine = b.dataset.heng;
-        $("hum-eng-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+        $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
         $("hum-llm-inst-wrap").hidden = state.humEngine !== "llm";
       })
     );
-
     $("btn-run-humanize").addEventListener("click", () => {
       state.humSeed = 1;
       runHumanize();
@@ -786,34 +936,32 @@
       state.humSeed += 1;
       runHumanize();
     });
-    $("hum-view-clean").addEventListener("click", () => setHumOutputView("clean"));
-    $("hum-view-diff").addEventListener("click", () => setHumOutputView("diff"));
+    $("hum-view-clean").addEventListener("click", () => setHumView("clean"));
+    $("hum-view-diff").addEventListener("click", () => setHumView("diff"));
     $("btn-hum-copy").addEventListener("click", async () => {
       const txt = $("hum-output").value;
       if (!txt) return;
       await navigator.clipboard.writeText(txt);
-      showToast("Copied humanized text");
+      showToast("Copied to clipboard");
     });
     $("btn-hum-apply").addEventListener("click", () => {
       const txt = $("hum-output").value;
       if (!txt) return;
       $("editor-text").value = txt;
-      setEditorView("edit");
       updateCounts();
-      switchTab("detect");
-      runAnalysis();
-      showToast("Loaded humanized text into Detect");
+      switchTab("check");
+      runCheck();
     });
 
-    // Coach & Tools
-    $("btn-run-coach").addEventListener("click", runCoach);
-    $("btn-undo-edit").addEventListener("click", () => {
-      if (!state.undoStack.length) return;
-      $("editor-text").value = state.undoStack.pop();
-      $("btn-undo-edit").disabled = !state.undoStack.length;
-      updateCounts();
-      showToast("Undid last edit");
-    });
+    // Tools modal tabs
+    document.querySelectorAll("[data-tool-tab]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const key = b.dataset.toolTab;
+        document.querySelectorAll("[data-tool-tab]").forEach((x) => x.classList.toggle("active", x === b));
+        $("tool-pane-sim").hidden = key !== "sim";
+        $("tool-pane-batch").hidden = key !== "batch";
+      })
+    );
     $("btn-run-sim").addEventListener("click", runSimilarity);
     $("btn-run-batch").addEventListener("click", runBatch);
     $("btn-batch-csv").addEventListener("click", () => {
@@ -824,14 +972,15 @@
       a.click();
     });
 
-    // Settings
+    // Settings & History
+    $("engine-select").addEventListener("change", syncModes);
     $("btn-probe-llm").addEventListener("click", () => loadLlmConfig(true));
     $("btn-save-llm").addEventListener("click", () => saveLlmConfig(false));
     $("btn-clear-llm").addEventListener("click", () => saveLlmConfig(true));
     $("btn-clear-history").addEventListener("click", async () => {
       await api("/api/reports/clear", { method: "POST" });
       loadHistory();
-      showToast("Cleared session history");
+      showToast("History cleared");
     });
   }
 

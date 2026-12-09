@@ -3,139 +3,186 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TextTrace · Local AI Detector &amp; Prose Humanizer</title>
+  <title>TextTrace · Local AI Detector &amp; Humanizer</title>
   <link rel="icon" href="/mark.svg" />
   <link rel="stylesheet" href="/portal.css" />
 </head>
 <body>
   <div class="app">
-    <!-- Top Header -->
-    <header class="header">
-      <div class="header-left">
-        <div class="brand">
-          <img src="/mark.svg" alt="" width="26" height="26" />
-          <span class="brand-name">TextTrace</span>
-          <span class="pill-local"><span class="dot"></span>On-Device</span>
+    <!-- Minimal Apple-style Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" aria-label="TextTrace">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" opacity="0.1"/>
+              <path d="M7 8.5h10M12 8.5v7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="17" cy="16" r="2" fill="#0071e3"/>
+            </svg>
+          </span>
+          <span class="brand-title">TextTrace</span>
         </div>
+        <span class="divider-v" aria-hidden="true"></span>
+        <input id="doc-title" class="doc-title-input" type="text" value="Untitled Document" aria-label="Document title" />
       </div>
 
-      <nav class="segmented-nav" aria-label="Main sections">
-        <button class="seg-btn active" data-tab="detect" type="button">Detect</button>
-        <button class="seg-btn" data-tab="humanize" type="button">Humanize</button>
-        <button class="seg-btn" data-tab="tools" type="button">Coach &amp; Tools</button>
-        <button class="seg-btn" data-tab="settings" type="button">
-          Settings <span class="seg-count" id="history-count">0</span>
+      <!-- Clean 2-Mode Center Switcher -->
+      <nav class="mode-switch" aria-label="Workspace mode">
+        <button class="mode-tab active" data-tab="check" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span>Check</span>
+        </button>
+        <button class="mode-tab" data-tab="rewrite" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/><path d="M5 19l2-2m12 2l-2-2"/></svg>
+          <span>Rewrite</span>
         </button>
       </nav>
 
-      <div class="header-right">
-        <select id="engine-select" class="ctrl-select" aria-label="Detection Engine"></select>
-        <select id="mode-select" class="ctrl-select" aria-label="Detection Mode"></select>
-        <button id="btn-theme" class="icon-btn" type="button" title="Toggle Dark / Light Mode" aria-label="Toggle theme">◐</button>
+      <!-- Clean Icon Actions (Drawers & Modals) -->
+      <div class="topbar-right">
+        <button id="btn-open-drawer" class="icon-pill" type="button" title="Drafts &amp; History">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span>History</span>
+          <span id="history-count" class="count-dot">0</span>
+        </button>
+        <button id="btn-open-tools" class="icon-only" type="button" title="Similarity &amp; Batch Tools" aria-label="Tools">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button id="btn-open-settings" class="icon-only" type="button" title="Settings &amp; Models" aria-label="Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button id="btn-theme" class="icon-only" type="button" title="Switch Light / Dark" aria-label="Toggle theme">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
       </div>
     </header>
 
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-
     <!-- ========================================================= -->
-    <!-- TAB 1: DETECT                                             -->
+    <!-- VIEW 1: CHECK (Turnitin + Grammarly Editorial Canvas)     -->
     <!-- ========================================================= -->
-    <main class="panel active" id="tab-detect">
-      <div class="detect-grid">
-        <!-- Left: Editor / Highlight View -->
-        <section class="card editor-card">
-          <div class="card-bar">
-            <input id="doc-title" class="title-input" type="text" value="Untitled draft" placeholder="Document title" />
-            <div class="btn-group">
-              <div class="mini-seg" role="tablist">
-                <button id="view-edit-btn" class="mini-seg-btn active" type="button">Edit</button>
-                <button id="view-hl-btn" class="mini-seg-btn" type="button" disabled>Highlights</button>
+    <main class="view active" id="view-check">
+      <div class="check-layout">
+        <!-- Document Sheet -->
+        <section class="sheet">
+          <div class="sheet-toolbar">
+            <div class="toolbar-left">
+              <div class="seg-mini" role="tablist">
+                <button id="btn-mode-edit" class="seg-mini-btn active" type="button">Write</button>
+                <button id="btn-mode-inspect" class="seg-mini-btn" type="button" disabled>Highlights</button>
               </div>
-              <label class="btn btn-ghost btn-sm">
+
+              <!-- Samples Popover Trigger -->
+              <div class="popover-anchor">
+                <button id="btn-samples-menu" class="btn-subtle" type="button">
+                  Samples
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div id="samples-popover" class="menu-popover" hidden>
+                  <button class="menu-item" data-sample="mixed" type="button">
+                    <strong>Mixed English</strong>
+                    <span>AI paragraph + Human paragraph</span>
+                  </button>
+                  <button class="menu-item" data-sample="ai" type="button">
+                    <strong>AI Essay</strong>
+                    <span>Typical formal AI writing</span>
+                  </button>
+                  <button class="menu-item" data-sample="zh" type="button">
+                    <strong>中文 / 廣東話</strong>
+                    <span>繁體 AI + 廣東話真人對比</span>
+                  </button>
+                </div>
+              </div>
+
+              <label class="btn-subtle">
                 <input id="file-upload" type="file" accept=".txt,.md,.docx,.pdf" hidden />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 Upload
               </label>
-              <button id="btn-save-draft" class="btn btn-ghost btn-sm" type="button">Save</button>
+            </div>
+
+            <div class="toolbar-right">
+              <button id="btn-save-draft" class="btn-subtle" type="button">Save</button>
+              <button id="btn-clear" class="btn-subtle" type="button">Clear</button>
             </div>
           </div>
 
-          <div class="sample-strip">
-            <span class="strip-label">Quick test:</span>
-            <button id="btn-sample-mixed" class="chip-btn" type="button">Mixed AI + Human</button>
-            <button id="btn-sample-ai" class="chip-btn" type="button">Pure AI Essay</button>
-            <button id="btn-sample-zh" class="chip-btn" type="button">中文 / 廣東話</button>
-            <span class="strip-spacer"></span>
-            <button id="btn-clear" class="chip-btn" type="button">Clear</button>
-          </div>
+          <!-- Raw Editor -->
+          <textarea id="editor-text" class="doc-canvas" placeholder="Paste or start writing here…&#10;&#10;Press ⌘ + Enter anytime to check for AI signals and highlight passages."></textarea>
 
-          <textarea id="editor-text" class="editor" placeholder="Paste or type text to scan for AI signals, or upload a .txt, .md, .docx, or .pdf file…&#10;&#10;Shortcut: ⌘+Enter (Ctrl+Enter) to analyze."></textarea>
-          <div id="highlight-view" class="highlight-view" hidden></div>
+          <!-- Interactive Turnitin/Grammarly Highlighted View -->
+          <div id="inspect-canvas" class="inspect-canvas" hidden></div>
 
-          <div class="editor-footer">
-            <div class="counts">
+          <div class="sheet-footer">
+            <div class="doc-stats">
               <span id="count-words">0 words</span>
-              <span>·</span>
+              <span class="sep">·</span>
               <span id="count-paras">0 paragraphs</span>
-              <span>·</span>
-              <span id="count-chars">0 chars</span>
             </div>
-            <div class="btn-group">
-              <button id="btn-to-humanize" class="btn btn-secondary" type="button">Humanize Text →</button>
-              <button id="btn-analyze" class="btn btn-primary" type="button">Analyze Text</button>
+            <div class="footer-actions">
+              <button id="btn-check-to-rewrite" class="btn btn-secondary" type="button">Rewrite All</button>
+              <button id="btn-analyze" class="btn btn-primary" type="button">Check Text</button>
             </div>
           </div>
         </section>
 
-        <!-- Right: Verdict & Paragraph Signals -->
-        <aside class="side-col">
-          <section class="card verdict-card">
-            <div id="verdict-empty" class="empty-state">
-              <div class="empty-mark">✦</div>
-              <h2>AI Signal Detector</h2>
-              <p>Multi-view V7.1 local engine with length-invariant short-passage calibration and transparent stylometrics.</p>
+        <!-- Right Summary Rail -->
+        <aside class="summary-rail">
+          <!-- Score Ring Card -->
+          <section class="panel-card score-card">
+            <div id="score-empty" class="empty-block">
+              <div class="empty-circle">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/></svg>
+              </div>
+              <h2>Ready to check</h2>
+              <p>Paste English or Chinese text and click <strong>Check Text</strong>. Runs 100% locally on your Mac.</p>
             </div>
 
-            <div id="verdict-body" hidden>
-              <div class="verdict-header">
-                <div>
-                  <div class="eyebrow">Document Assessment</div>
-                  <div class="verdict-line">
-                    <span id="verdict-badge" class="badge badge-neutral">—</span>
-                    <span id="verdict-score" class="score-big"></span>
+            <div id="score-result" hidden>
+              <div class="ring-row">
+                <div class="ring-wrap">
+                  <svg class="ring-svg" viewBox="0 0 100 100">
+                    <circle class="ring-bg" cx="50" cy="50" r="42" />
+                    <circle id="ring-arc" class="ring-fg" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264" />
+                  </svg>
+                  <div class="ring-center">
+                    <span id="ring-pct" class="ring-pct">—</span>
                   </div>
                 </div>
-                <div class="btn-group">
-                  <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button">JSON</button>
-                  <button id="btn-export-pdf" class="btn btn-secondary btn-sm" type="button">PDF</button>
+                <div class="ring-info">
+                  <div id="verdict-label" class="verdict-title">—</div>
+                  <p id="verdict-desc" class="verdict-sub"></p>
                 </div>
               </div>
 
-              <div class="gauge-track" id="gauge-wrap">
-                <div class="gauge-fill" id="gauge-fill" style="width:0%"></div>
+              <div id="verdict-notice" class="notice-strip" hidden></div>
+
+              <div class="score-actions">
+                <button id="btn-open-breakdown" class="btn btn-secondary btn-full" type="button">View Full Breakdown</button>
+                <div class="popover-anchor">
+                  <button id="btn-export-menu" class="btn btn-secondary" type="button">Export</button>
+                  <div id="export-popover" class="menu-popover menu-right" hidden>
+                    <button id="btn-export-pdf" class="menu-item" type="button">
+                      <strong>PDF Report</strong>
+                      <span>Formatted local summary</span>
+                    </button>
+                    <button id="btn-export-json" class="menu-item" type="button">
+                      <strong>JSON Data</strong>
+                      <span>Full raw analysis</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-
-              <div id="verdict-warnings" class="callout callout-warn" hidden></div>
-
-              <!-- Channel Signal Bars -->
-              <div id="channels-box" class="channels-box" hidden>
-                <div class="eyebrow" style="margin-bottom:6px">Model Channel Breakdown</div>
-                <div id="channels-grid" class="channels-grid"></div>
-              </div>
-
-              <div id="verdict-meta" class="meta-line"></div>
-              <div class="footnote">Assistive local signal — never use as sole proof of authorship.</div>
             </div>
           </section>
 
-          <section class="card">
-            <div class="card-bar">
-              <div>
-                <h3 class="card-title">Paragraph Breakdown</h3>
-                <p id="paras-summary" class="card-sub">Per-paragraph classification &amp; stylometric cues.</p>
-              </div>
+          <!-- Categorized Passage Cards -->
+          <section class="panel-card passages-card">
+            <div class="card-header">
+              <h3>Passages</h3>
+              <span id="passages-count" class="pill-muted">0</span>
             </div>
-            <div id="paras-list" class="paras-list">
-              <div class="muted-hint">Run analysis to inspect each paragraph’s cadence, lexical diversity, and formulaic phrases.</div>
+            <div id="passages-list" class="passages-list">
+              <p class="empty-note">Click any highlighted passage to inspect why it was flagged and rewrite it in place.</p>
             </div>
           </section>
         </aside>
@@ -143,200 +190,265 @@
     </main>
 
     <!-- ========================================================= -->
-    <!-- TAB 2: HUMANIZE STUDIO                                    -->
+    <!-- VIEW 2: REWRITE (Clean Humanizer Studio)                  -->
     <!-- ========================================================= -->
-    <main class="panel" id="tab-humanize">
-      <!-- Control Strip -->
-      <section class="card hum-controls">
-        <div class="hum-bar">
-          <div class="hum-group">
-            <span class="eyebrow">Rewrite Depth</span>
-            <div class="pill-group" id="hum-mode-group">
-              <button class="pill-opt" data-hmode="polish" type="button">Natural Polish</button>
-              <button class="pill-opt active" data-hmode="deep" type="button">Deep Humanize</button>
-              <button class="pill-opt" data-hmode="casual" type="button">Casual Voice</button>
+    <main class="view" id="view-rewrite">
+      <section class="panel-card rewrite-bar">
+        <div class="rewrite-controls">
+          <div class="ctrl-block">
+            <span class="ctrl-title">Style</span>
+            <div class="pill-seg" id="hum-mode-group">
+              <button class="pill-seg-btn" data-hmode="polish" type="button">Natural</button>
+              <button class="pill-seg-btn active" data-hmode="deep" type="button">Deep Rewrite</button>
+              <button class="pill-seg-btn" data-hmode="casual" type="button">Casual</button>
             </div>
           </div>
 
-          <div class="hum-group">
-            <span class="eyebrow" title="Real humans don't write 100/100 textbook prose">Human Imperfections</span>
-            <div class="pill-group" id="hum-imp-group">
-              <button class="pill-opt" data-himp="none" type="button">Off</button>
-              <button class="pill-opt active" data-himp="subtle" type="button">Subtle</button>
-              <button class="pill-opt" data-himp="casual" type="button">Natural Quirks</button>
+          <div class="ctrl-block">
+            <span class="ctrl-title">Human Touch</span>
+            <div class="pill-seg" id="hum-imp-group">
+              <button class="pill-seg-btn" data-himp="none" type="button">Clean</button>
+              <button class="pill-seg-btn active" data-himp="subtle" type="button">Subtle</button>
+              <button class="pill-seg-btn" data-himp="casual" type="button">Natural Quirks</button>
             </div>
           </div>
 
-          <div class="hum-group">
-            <span class="eyebrow">Engine</span>
-            <div class="pill-group" id="hum-eng-group">
-              <button class="pill-opt active" data-heng="cpu" type="button">Instant CPU</button>
-              <button class="pill-opt" data-heng="llm" type="button">Local LLM</button>
-            </div>
+          <div class="ctrl-block">
+            <span class="ctrl-title">Options</span>
+            <button id="btn-open-rewrite-opts" class="btn btn-secondary" type="button">
+              Protected Words &amp; LLM
+            </button>
           </div>
         </div>
 
-        <div class="hum-bar-sub">
-          <label class="inline-field">
-            <span>Protected terms (never changed):</span>
-            <input id="hum-locked" class="input" type="text" placeholder="e.g. F1-score, HKD 500, 2026" />
-          </label>
-          <label class="inline-field" id="hum-llm-inst-wrap" hidden>
-            <span>LLM instruction:</span>
-            <input id="hum-instructions" class="input" type="text" placeholder="e.g. Write like a Hong Kong undergrad, keep it grounded" />
-          </label>
-          <div class="btn-group">
-            <button id="btn-hum-variation" class="btn btn-secondary" type="button" disabled>↻ Another Variation</button>
-            <button id="btn-run-humanize" class="btn btn-primary" type="button">Humanize &amp; Re-Scan</button>
-          </div>
+        <div class="rewrite-cta">
+          <button id="btn-hum-variation" class="btn btn-secondary" type="button" disabled>Try Another</button>
+          <button id="btn-run-humanize" class="btn btn-primary" type="button">Rewrite &amp; Re-check</button>
         </div>
       </section>
 
-      <!-- Side-by-side Split Studio -->
-      <div class="hum-split">
-        <section class="card hum-pane">
-          <div class="card-bar">
-            <h3 class="card-title">Original Text</h3>
-            <span id="hum-before-badge" class="badge badge-neutral">Not scanned</span>
+      <div class="rewrite-grid">
+        <section class="sheet rewrite-sheet">
+          <div class="sheet-toolbar">
+            <span class="sheet-heading">Original</span>
+            <span id="hum-before-pill" class="status-tag">Not checked</span>
           </div>
-          <textarea id="hum-input" class="editor hum-editor" placeholder="Paste AI-sounding or stiff prose here, or click 'Humanize Text →' from the Detect tab…"></textarea>
+          <textarea id="hum-input" class="doc-canvas rewrite-canvas" placeholder="Paste text you want to make sound natural and human…"></textarea>
         </section>
 
-        <section class="card hum-pane">
-          <div class="card-bar">
-            <div class="btn-group">
-              <h3 class="card-title">Humanized Output</h3>
-              <span id="hum-after-badge" class="badge badge-neutral">Ready</span>
+        <section class="sheet rewrite-sheet">
+          <div class="sheet-toolbar">
+            <div class="toolbar-left">
+              <span class="sheet-heading">Rewritten</span>
+              <span id="hum-after-pill" class="status-tag">Ready</span>
             </div>
-            <div class="btn-group">
-              <div class="mini-seg">
-                <button id="hum-view-clean" class="mini-seg-btn active" type="button">Clean</button>
-                <button id="hum-view-diff" class="mini-seg-btn" type="button" disabled>Word Diff</button>
+            <div class="toolbar-right">
+              <div class="seg-mini">
+                <button id="hum-view-clean" class="seg-mini-btn active" type="button">Clean</button>
+                <button id="hum-view-diff" class="seg-mini-btn" type="button" disabled>Changes</button>
               </div>
-              <button id="btn-hum-copy" class="btn btn-ghost btn-sm" type="button" disabled>Copy</button>
-              <button id="btn-hum-apply" class="btn btn-secondary btn-sm" type="button" disabled>Use in Detect</button>
+              <button id="btn-hum-copy" class="btn-subtle" type="button" disabled>Copy</button>
+              <button id="btn-hum-apply" class="btn-subtle" type="button" disabled>Send to Check</button>
             </div>
           </div>
 
-          <div id="hum-changes" class="changes-strip" hidden></div>
-
-          <textarea id="hum-output" class="editor hum-editor" readonly placeholder="Click 'Humanize & Re-Scan' to rewrite with varied sentence structures, fresher vocabulary, and optional natural human quirks."></textarea>
-          <div id="hum-diff-view" class="diff-view" hidden></div>
-          <div id="hum-notes" class="callout callout-warn" hidden></div>
-        </section>
-      </div>
-    </main>
-
-    <!-- ========================================================= -->
-    <!-- TAB 3: COACH & TOOLS                                      -->
-    <!-- ========================================================= -->
-    <main class="panel" id="tab-tools">
-      <div class="tools-grid">
-        <section class="card">
-          <div class="card-bar">
-            <div>
-              <h3 class="card-title">Writing Coach (Rule-Based Findings)</h3>
-              <p class="card-sub">Flag wordy phrases, overclaims, repetition, and apply safe edits with Undo.</p>
-            </div>
-            <div class="btn-group">
-              <button id="btn-run-coach" class="btn btn-primary btn-sm" type="button">Review Draft</button>
-              <button id="btn-undo-edit" class="btn btn-ghost btn-sm" type="button" disabled>Undo</button>
-            </div>
-          </div>
-          <div id="coach-results" class="stack-list">
-            <div class="muted-hint">Click <strong>Review Draft</strong> to inspect findings for your current text.</div>
-          </div>
-        </section>
-
-        <div class="side-col">
-          <section class="card">
-            <div class="card-bar">
-              <div>
-                <h3 class="card-title">Local Exact-Match Similarity</h3>
-                <p class="card-sub">Compare your draft against an authorized reference text offline.</p>
-              </div>
-            </div>
-            <div class="stack-form">
-              <input id="sim-ref-id" class="input" type="text" value="Reference-1" placeholder="Reference label" />
-              <textarea id="sim-ref-text" class="textarea-sm" placeholder="Paste reference text to check exact n-gram overlap (≥ 8 words)…"></textarea>
-              <button id="btn-run-sim" class="btn btn-secondary" type="button">Compare Against Draft</button>
-              <div id="sim-results"></div>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-bar">
-              <div>
-                <h3 class="card-title">Batch Document Scanner</h3>
-                <p class="card-sub">Scan multiple `.txt`, `.md`, `.docx`, or `.pdf` files and export CSV.</p>
-              </div>
-            </div>
-            <div class="stack-form">
-              <input id="batch-files" class="input" type="file" multiple accept=".txt,.md,.docx,.pdf" />
-              <div class="btn-group">
-                <button id="btn-run-batch" class="btn btn-secondary" type="button">Analyze Batch</button>
-                <button id="btn-batch-csv" class="btn btn-ghost btn-sm" type="button" hidden>Download CSV</button>
-              </div>
-              <div id="batch-results"></div>
-            </div>
-          </section>
-        </div>
-      </div>
-    </main>
-
-    <!-- ========================================================= -->
-    <!-- TAB 4: SETTINGS & HISTORY                                 -->
-    <!-- ========================================================= -->
-    <main class="panel" id="tab-settings">
-      <div class="tools-grid">
-        <div class="side-col">
-          <section class="card">
-            <div class="card-bar">
-              <div>
-                <h3 class="card-title">Local LLM (Ollama / LM Studio)</h3>
-                <p class="card-sub">Supercharge Deep Humanize with a local model on loopback (<code>127.0.0.1</code>).</p>
-              </div>
-              <button id="btn-probe-llm" class="btn btn-secondary btn-sm" type="button">Auto-Detect</button>
-            </div>
-            <div class="stack-form">
-              <div id="llm-status-detail" class="status-box">Checking…</div>
-              <input id="llm-url" class="input" type="text" placeholder="http://127.0.0.1:11434/v1" />
-              <input id="llm-model" class="input" type="text" placeholder="llama3.2" />
-              <div class="btn-group">
-                <button id="btn-save-llm" class="btn btn-primary btn-sm" type="button">Save Local LLM</button>
-                <button id="btn-clear-llm" class="btn btn-ghost btn-sm" type="button">Reset</button>
-              </div>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-bar">
-              <div>
-                <h3 class="card-title">Saved Drafts (Local SQLite)</h3>
-                <p class="card-sub">Stored in <code>~/.texttrace/workspace.sqlite</code>.</p>
-              </div>
-            </div>
-            <div id="drafts-list" class="stack-list">
-              <div class="muted-hint">No saved drafts yet.</div>
-            </div>
-          </section>
-        </div>
-
-        <section class="card">
-          <div class="card-bar">
-            <div>
-              <h3 class="card-title">Recent Session Scans</h3>
-              <p class="card-sub">Kept in local server memory only.</p>
-            </div>
-            <button id="btn-clear-history" class="btn btn-ghost btn-sm" type="button">Clear</button>
-          </div>
-          <div id="history-list" class="stack-list">
-            <div class="muted-hint">No scans yet in this session.</div>
-          </div>
+          <div id="hum-summary-bar" class="summary-chips" hidden></div>
+          <textarea id="hum-output" class="doc-canvas rewrite-canvas" readonly placeholder="Your rewritten version will appear here, along with a live Before → After AI check."></textarea>
+          <div id="hum-diff-view" class="diff-canvas" hidden></div>
         </section>
       </div>
     </main>
   </div>
+
+  <!-- ========================================================= -->
+  <!-- FLOATING GRAMMARLY-STYLE PASSAGE POPOVER                  -->
+  <!-- ========================================================= -->
+  <div id="inline-popover" class="floating-card" role="dialog" aria-label="Passage inspector" hidden>
+    <div class="floating-head">
+      <div class="floating-title-row">
+        <span id="pop-tag" class="status-tag">—</span>
+        <span id="pop-meta" class="floating-meta"></span>
+      </div>
+      <button id="pop-close" class="icon-close" type="button" aria-label="Close">×</button>
+    </div>
+    <p id="pop-reason" class="floating-reason"></p>
+    <div id="pop-preview-area" class="pop-preview-area" hidden>
+      <div class="pop-preview-label">Suggested natural rewrite</div>
+      <div id="pop-diff" class="pop-diff"></div>
+    </div>
+    <div class="floating-actions">
+      <button id="pop-rewrite-btn" class="btn btn-primary btn-sm" type="button">Rewrite this passage</button>
+      <button id="pop-retry-btn" class="btn btn-secondary btn-sm" type="button" hidden>Another version</button>
+      <button id="pop-accept-btn" class="btn btn-primary btn-sm" type="button" hidden>Replace in text</button>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- SLIDE-OVER DRAWER: DRAFTS & HISTORY                       -->
+  <!-- ========================================================= -->
+  <div id="drawer-backdrop" class="backdrop" hidden></div>
+  <aside id="history-drawer" class="drawer" role="dialog" aria-label="Drafts and History" hidden>
+    <div class="drawer-head">
+      <h2>Drafts &amp; History</h2>
+      <button id="btn-close-drawer" class="icon-close" type="button" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-section">
+        <div class="section-head">
+          <h3>Saved Drafts</h3>
+          <span class="section-sub">Stored locally</span>
+        </div>
+        <div id="drafts-list" class="item-list"></div>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-head">
+          <h3>Recent Checks</h3>
+          <button id="btn-clear-history" class="btn-subtle" type="button">Clear</button>
+        </div>
+        <div id="history-list" class="item-list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 1: FULL BREAKDOWN (Signals & Writing Coach)         -->
+  <!-- ========================================================= -->
+  <div id="modal-backdrop" class="backdrop" hidden></div>
+
+  <div id="modal-breakdown" class="modal" role="dialog" aria-labelledby="modal-breakdown-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-breakdown-title">Analysis Breakdown</h2>
+      <button class="icon-close" data-close-modal type="button" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-section">
+        <h3>Detection Signals</h3>
+        <div id="modal-channels" class="signal-bars"></div>
+      </div>
+      <div class="modal-section">
+        <h3>Writing Notes</h3>
+        <div id="modal-meta-info" class="meta-grid"></div>
+      </div>
+      <p class="modal-disclaimer">TextTrace signals are assistive estimates running 100% on your device and should never be used as sole proof of authorship.</p>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 2: REWRITE OPTIONS (Protected Words & Local LLM)    -->
+  <!-- ========================================================= -->
+  <div id="modal-rewrite-opts" class="modal" role="dialog" aria-labelledby="modal-ropts-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-ropts-title">Rewrite Options</h2>
+      <button class="icon-close" data-close-modal type="button" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-group">
+        <span>Protected words (comma-separated, never modified)</span>
+        <input id="hum-locked" class="field-input" type="text" placeholder="e.g. DeBERTa-v3, F1-score, HKD 500" />
+      </label>
+      <div class="field-group">
+        <span>Rewrite Engine</span>
+        <div class="pill-seg" id="hum-eng-group">
+          <button class="pill-seg-btn active" data-heng="cpu" type="button">Instant CPU</button>
+          <button class="pill-seg-btn" data-heng="llm" type="button">Local LLM</button>
+        </div>
+      </div>
+      <label class="field-group" id="hum-llm-inst-wrap" hidden>
+        <span>Custom tone instruction (Local LLM)</span>
+        <input id="hum-instructions" class="field-input" type="text" placeholder="e.g. Natural university student voice" />
+      </label>
+      <div class="modal-foot">
+        <button class="btn btn-primary" data-close-modal type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 3: TOOLS (Similarity & Batch Scanner)               -->
+  <!-- ========================================================= -->
+  <div id="modal-tools" class="modal modal-wide" role="dialog" aria-labelledby="modal-tools-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-tools-title">Additional Tools</h2>
+      <button class="icon-close" data-close-modal type="button" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="tools-tabs">
+        <button class="pill-seg-btn active" data-tool-tab="sim" type="button">Similarity Check</button>
+        <button class="pill-seg-btn" data-tool-tab="batch" type="button">Batch Files</button>
+      </div>
+
+      <div id="tool-pane-sim" class="tool-pane">
+        <label class="field-group">
+          <span>Reference label</span>
+          <input id="sim-ref-id" class="field-input" type="text" value="Reference-1" />
+        </label>
+        <label class="field-group">
+          <span>Paste reference text to compare against your current document</span>
+          <textarea id="sim-ref-text" class="field-textarea" placeholder="Paste authorized reference text…"></textarea>
+        </label>
+        <button id="btn-run-sim" class="btn btn-primary" type="button">Check Overlap</button>
+        <div id="sim-results" class="tool-output"></div>
+      </div>
+
+      <div id="tool-pane-batch" class="tool-pane" hidden>
+        <label class="field-group">
+          <span>Select multiple documents (.txt, .md, .docx, .pdf)</span>
+          <input id="batch-files" class="field-input" type="file" multiple accept=".txt,.md,.docx,.pdf" />
+        </label>
+        <div class="modal-foot" style="justify-content:flex-start">
+          <button id="btn-run-batch" class="btn btn-primary" type="button">Scan Batch</button>
+          <button id="btn-batch-csv" class="btn btn-secondary" type="button" hidden>Download CSV</button>
+        </div>
+        <div id="batch-results" class="tool-output"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 4: SETTINGS (Engine, Mode & Local LLM)              -->
+  <!-- ========================================================= -->
+  <div id="modal-settings" class="modal" role="dialog" aria-labelledby="modal-settings-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-settings-title">Settings</h2>
+      <button class="icon-close" data-close-modal type="button" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-section">
+        <h3>Detection Model</h3>
+        <label class="field-group">
+          <span>Engine</span>
+          <select id="engine-select" class="field-input"></select>
+        </label>
+        <label class="field-group">
+          <span>Sensitivity</span>
+          <select id="mode-select" class="field-input"></select>
+        </label>
+      </div>
+
+      <div class="modal-section">
+        <div class="section-head">
+          <h3>Local LLM (Ollama / LM Studio)</h3>
+          <button id="btn-probe-llm" class="btn-subtle" type="button">Auto-Detect</button>
+        </div>
+        <div id="llm-status-detail" class="status-banner">Checking…</div>
+        <label class="field-group">
+          <span>Loopback URL</span>
+          <input id="llm-url" class="field-input" type="text" placeholder="http://127.0.0.1:11434/v1" />
+        </label>
+        <label class="field-group">
+          <span>Model Name</span>
+          <input id="llm-model" class="field-input" type="text" placeholder="llama3.2" />
+        </label>
+        <div class="modal-foot">
+          <button id="btn-clear-llm" class="btn btn-secondary" type="button">Reset</button>
+          <button id="btn-save-llm" class="btn btn-primary" type="button">Save LLM</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="/portal.js"></script>
 </body>
