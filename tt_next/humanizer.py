@@ -537,9 +537,10 @@ def _humanize_paragraph_llm(
     masked, values = protect(para, locked)
     is_cjk = len(_CJK_RE.findall(para)) >= 12
     lang_hint = (
-        "Write in the exact same Chinese script (Traditional/Simplified/Cantonese) as the input."
+        "Write in the exact same Chinese script (Traditional/Simplified/Cantonese) as the input. "
+        "Keep roughly the same length as the input—do not pad with extra sentences or insert stray English words."
         if is_cjk
-        else "Write in natural everyday English."
+        else "Write in natural everyday English and keep roughly the same length as the input."
     )
     mode_prompt = {
         "polish": (
@@ -585,10 +586,11 @@ def _humanize_paragraph_llm(
     if custom_instruction.strip():
         system += f" User preference: {custom_instruction.strip()[:240]}"
 
-    # Higher temperature + repetition penalty breaks self-perplexity trap on local LLMs
-    temp = min(1.08, 0.86 + 0.10 * (round_num - 1))
+    # Higher temperature + repetition penalty breaks self-perplexity trap without rambling
+    temp = min(0.94 if is_cjk else 1.02, 0.82 + 0.06 * (round_num - 1))
+    est_max_toks = max(96, min(480, int(len(masked) * (1.4 if is_cjk else 0.42))))
     try:
-        generated = provider.generate(system, masked, temperature=temp)
+        generated = provider.generate(system, masked, temperature=temp, max_tokens=est_max_toks)
     except TypeError:
         generated = provider.generate(system, json.dumps({"target": masked}, ensure_ascii=False))
 
