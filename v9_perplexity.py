@@ -147,19 +147,19 @@ def classify_v9(text: str, *, mode: str = "strict") -> dict[str, Any]:
     neural_p = sig["neural_ai_prob"]
     ppl = sig["perplexity"]
 
-    # Ultra-low perplexity (PPL <= 24) on substantial prose is a strong signature of
-    # "plain-style / anti-cliché AI" where surface n-grams (V7.1) are fooled.
-    if ppl <= 24.0 and sig["tokens"] >= 60:
-        ppl_boost = 1.0 / (1.0 + math.exp(0.22 * (ppl - 26.0)))  # PPL=15 -> 0.92, PPL=20 -> 0.79
+    # Smooth continuous perplexity boost for plain-style / anti-cliché AI (PPL 10–38 vs Human 80–450+)
+    if ppl <= 42.0 and sig["tokens"] >= 45:
+        ppl_boost = 1.0 / (1.0 + math.exp(0.14 * (ppl - 36.0)))  # PPL=15->0.95, PPL=25->0.82, PPL=35->0.53
         neural_p = max(neural_p, round(ppl_boost, 4))
 
     if isinstance(base_score, (int, float)):
         if ppl >= 95.0 and sig["curvature_z"] <= -7.5:
             # Strong human perplexity veto (prevents ESL / casual human false positives)
             score = 0.25 * float(base_score) + 0.75 * neural_p
-        elif ppl <= 22.0 and sig["tokens"] >= 60:
-            # Strong AI perplexity signal (catches plain-style / anti-cliché frontier AI)
-            score = 0.25 * float(base_score) + 0.75 * neural_p
+        elif ppl <= 36.0 and sig["tokens"] >= 45:
+            # Smooth continuous weight toward MLX as PPL gets lower (no cliff at 22.0)
+            w_mlx = min(0.82, max(0.45, 0.82 - 0.018 * max(0.0, ppl - 16.0)))
+            score = (1.0 - w_mlx) * float(base_score) + w_mlx * neural_p
         else:
             score = 0.70 * float(base_score) + 0.30 * neural_p
     else:
