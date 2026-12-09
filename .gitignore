@@ -16,3 +16,5 @@ data/.cache/
 data/built_splits/
 data/v10_english/
 models/v10_modernbert/
+data/humanizer_pairs.jsonl
+data/lora_humanizer/
