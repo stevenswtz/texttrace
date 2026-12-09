@@ -26,6 +26,7 @@ import v38_runtime
 import v50_runtime
 import v7_detector
 import v8_detector
+import v9_perplexity
 from writing_coach import (
     CoachError,
     LocalMLX,
@@ -181,6 +182,19 @@ def list_engines_catalog() -> dict:
                 {"id": "high_recall", "label": "High Recall (<=5% target FPR)"},
             ],
         })
+    if v9_perplexity.v9_available():
+        engines.insert(0, {
+            "id": "v9_deep_mlx",
+            "name": "V9 Deep Scan (V7.1 + Apple Silicon MLX Perplexity)",
+            "experimental": False,
+            "production_default": False,
+            "modes": [
+                {"id": "strict", "label": "Strict (Lowest FPR)"},
+                {"id": "balanced", "label": "Balanced"},
+                {"id": "sensitive", "label": "Sensitive"},
+                {"id": "high_recall", "label": "High Recall"},
+            ],
+        })
     default_eng = "v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None)
     return {"default_engine": default_eng, "engines": engines}
 
@@ -189,7 +203,7 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
     if engine == "v2_cpu" and not verified_v2():
         raise ValueError("V2 integrity verification failed. Restore the verified local V2 artifact.")
     if engine not in {"v2_cpu", "v3_cpu", "v3_hybrid", v33_runtime.ENGINE, v37_runtime.ENGINE,
-                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid"}:
+                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid", "v9_deep_mlx"}:
         raise ValueError("Unsupported analysis engine.")
     t0 = perf_counter()
     words = len(tokens(text))
@@ -228,6 +242,25 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
             "threshold_low": v7_res["threshold_low"],
             **({"language_warning": v7_res["language_warning"]} if v7_res.get("language_warning") else {}),
             **({"short_text_warning": v7_res["short_text_warning"]} if v7_res.get("short_text_warning") else {}),
+        }
+    elif engine == "v9_deep_mlx":
+        eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
+        v9_res = v9_perplexity.classify_v9(text, mode=eff)
+        out = {
+            "engine": "v9_deep_mlx",
+            "classification": v9_res["result"],
+            "model_version": v9_res["model_version"],
+            "score": v9_res["score"],
+            "mode": eff,
+            "latency_ms": round((perf_counter() - t0) * 1000.0, 2),
+        }
+        diagnostics = {
+            "channels": v9_res["channels"],
+            "threshold_high": v9_res["threshold_high"],
+            "threshold_low": v9_res["threshold_low"],
+            "perplexity": v9_res["perplexity"],
+            "curvature_z": v9_res["curvature_z"],
+            "mlx_ms": v9_res["mlx_ms"],
         }
     elif engine == "v8_neural_hybrid":
         eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
@@ -638,18 +671,26 @@ def _handle_humanize(req: Request) -> Response:
     locked = [str(s).strip() for s in (data.get("locked_terms") or []) if str(s).strip()][:20]
     seed = int(data.get("seed") or 1)
     use_llm = bool(data.get("use_llm", False))
+    auto_loop = bool(data.get("auto_loop", False))
+    max_rounds = int(data.get("max_rounds") or 2)
     custom_instruction = str(data.get("instructions") or "")
     rescan = bool(data.get("rescan", True))
     engine = str(data.get("engine") or ("v7_multiview" if v7_detector.v7_available() else "v2_cpu"))
-    detect_mode = str(data.get("detect_mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid") else "balanced"))
+    detect_mode = str(data.get("detect_mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid", "v9_deep_mlx") else "balanced"))
 
     provider = None
     if use_llm:
         cand = _active_local_provider()
-        unavailable = cand.availability()
-        if unavailable:
-            return _json_response({"error": f"Local LLM unavailable: {unavailable}", "code": "unavailable"}, status=503)
-        provider = cand
+        if cand.availability() is None:
+            provider = cand
+        elif v9_perplexity.v9_available():
+            from mlx_rewriter import DirectMLXProvider
+            provider = DirectMLXProvider()
+        else:
+            return _json_response({"error": f"Local LLM unavailable: {cand.availability()}", "code": "unavailable"}, status=503)
+
+    def _scorer(candidate_text: str) -> dict:
+        return run_engine_inference(candidate_text, "Humanize Check", engine=engine, mode=detect_mode, remember=False)
 
     try:
         out = humanizer.humanize_text(
@@ -660,6 +701,9 @@ def _handle_humanize(req: Request) -> Response:
             seed=seed,
             provider=provider,
             custom_instruction=custom_instruction,
+            auto_loop=auto_loop,
+            max_rounds=max_rounds,
+            scorer=_scorer if auto_loop else None,
         )
     except (CoachError, ValueError) as exc:
         return _json_response({"error": str(exc)}, status=422)

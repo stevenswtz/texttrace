@@ -542,6 +542,7 @@
       ["char_lr", "Character & Phrasing Patterns"],
       ["hard_lr", "High-Precision Classifier"],
       ["style_hgb", "Sentence Rhythm & Style"],
+      ["mlx_curvature", "MLX Perplexity & Curvature (V9 Deep)"],
       ["cjk_char_lr", "Chinese Phrasing Model"],
       ["cjk_style_hgb", "Chinese Sentence Rhythm"],
       ["cjk_cliche_cue", "Formulaic Chinese Phrases"],
@@ -562,6 +563,8 @@
 
     const meta = [
       `Model: ${report.model_version || report.model_name || "Local"}`,
+      diag.perplexity != null ? `Neural Perplexity (PPL): ${diag.perplexity}` : null,
+      diag.curvature_z != null ? `Curvature Z-Score: ${diag.curvature_z}` : null,
       report.latency_ms != null ? `Check time: ${report.latency_ms} ms` : null,
       report.words != null ? `Analyzed tokens: ${report.words}` : null,
     ].filter(Boolean);
@@ -598,6 +601,8 @@
           locked_terms: locked,
           seed: state.humSeed,
           use_llm: state.humEngine === "llm",
+          auto_loop: Boolean($("hum-autoloop") && $("hum-autoloop").checked),
+          max_rounds: 2,
           instructions: $("hum-instructions").value.trim(),
           rescan: true,
           engine: $("engine-select").value || state.defaultEngine || "v7_multiview",

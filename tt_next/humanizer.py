@@ -532,40 +532,58 @@ def _humanize_paragraph_llm(
     locked: list[str],
     provider: Any,
     custom_instruction: str = "",
+    round_num: int = 1,
 ) -> tuple[str, list[str], list[str]]:
     masked, values = protect(para, locked)
+    is_cjk = len(_CJK_RE.findall(para)) >= 12
+    lang_hint = (
+        "Write in the exact same Chinese script (Traditional/Simplified/Cantonese) as the input."
+        if is_cjk
+        else "Write in natural everyday English."
+    )
     mode_prompt = {
         "polish": (
-            "Rewrite this paragraph so it reads like natural, clear human writing. "
+            "Rewrite this passage so it reads like authentic, clear human writing. "
             "Remove robotic AI transitions and clichés, vary vocabulary naturally, and keep the tone grounded."
         ),
         "deep": (
-            "Deeply rewrite this paragraph into natural human prose with varied sentence lengths (mix short punchy "
-            "sentences with longer ones), different sentence structures, natural contractions, and everyday vocabulary. "
-            "Break uniform AI rhythm completely while keeping every fact and meaning intact."
+            "Completely re-express this passage in an authentic human voice. "
+            "Dramatically vary sentence lengths (mix short punchy sentences with longer ones), change sentence "
+            "openings and grammar structures, use natural contractions, and replace textbook vocabulary with everyday phrasing. "
+            "Keep every core fact intact."
         ),
         "casual": (
-            "Rewrite this paragraph in a relaxed, authentic everyday human voice with varied sentence rhythm, "
-            "contractions, conversational transitions, and natural phrasing."
+            "Rewrite this passage in a relaxed, real-person conversational voice with varied rhythm, "
+            "everyday wording, and natural flow."
         ),
     }[mode]
     imp_prompt = {
         "none": "Keep grammar clean and natural.",
-        "subtle": "Include 1-2 very subtle, natural human quirks (like dropping an optional 'that', starting a sentence with 'But' or 'So', or relaxed comma placement) so it doesn't feel 100% textbook-sterile.",
-        "casual": "Include a few light, realistic human imperfections (informal phrasing, relaxed punctuation, conversational fragments or minor colloquial grammar quirks) while keeping it completely clear and readable.",
+        "subtle": "Add 1–2 subtle human quirks (drop an optional 'that', start a sentence with 'But' or 'So', or use slightly relaxed punctuation) so it doesn't feel 100% textbook-perfect.",
+        "casual": "Include a few light, realistic human imperfections (informal phrasing, relaxed comma placement, a conversational aside or minor colloquial grammar quirk) while staying completely clear and readable.",
     }[imperfections]
+    retry_hint = (
+        " IMPORTANT: Previous draft still sounded too smooth/AI-like — break up the sentence order even more, "
+        "use sharper everyday wording, and make the rhythm noticeably more uneven and human."
+        if round_num > 1
+        else ""
+    )
 
     system = (
-        f"{mode_prompt} {imp_prompt} "
+        f"{mode_prompt} {imp_prompt} {lang_hint}{retry_hint} "
         "CRITICAL: Keep every [[KEEP_n]] marker verbatim, exactly once, and in order. "
-        "Never invent facts, numbers, or citations. Return ONLY the rewritten paragraph."
+        "Never invent facts, numbers, or citations. Do not add rhetorical sign-offs like 'Got it?' or 'Right?'. "
+        "Output ONLY the rewritten passage with no preamble or quotes."
     )
     if custom_instruction.strip():
         system += f" User preference: {custom_instruction.strip()[:240]}"
 
-    payload = json.dumps({"target": masked}, ensure_ascii=False)
-    generated = provider.generate(system, payload)
-    # Unwrap JSON if model echoed JSON
+    # Pass raw masked text (not JSON) for cleaner natural prose generation
+    try:
+        generated = provider.generate(system, masked, temperature=min(0.95, 0.65 + 0.12 * (round_num - 1)))
+    except TypeError:
+        generated = provider.generate(system, json.dumps({"target": masked}, ensure_ascii=False))
+
     if generated.startswith("{"):
         try:
             parsed = json.loads(generated)
@@ -575,11 +593,12 @@ def _humanize_paragraph_llm(
             pass
     restored = restore(generated.strip(), values)
     safety_notes: list[str] = []
-    try:
-        safety_notes = check_revision(para, restored, locked=locked)
-    except ValueError as exc:
-        safety_notes = [str(exc)]
-    return restored, [f"Rewritten via local LLM ({getattr(provider, 'name', 'local')}) in {mode} mode"], safety_notes
+    if not is_cjk:
+        try:
+            safety_notes = check_revision(para, restored, locked=locked)
+        except ValueError as exc:
+            safety_notes = [str(exc)]
+    return restored, [f"Neural rewrite via {getattr(provider, 'name', 'local LLM')} ({mode}, round {round_num})"], safety_notes
 
 
 def humanize_text(
@@ -591,8 +610,11 @@ def humanize_text(
     seed: int = 1,
     provider: Any = None,
     custom_instruction: str = "",
+    auto_loop: bool = False,
+    max_rounds: int = 3,
+    scorer: Any = None,
 ) -> dict[str, Any]:
-    """Humanize a multi-paragraph document while preserving paragraph breaks and protected terms."""
+    """Humanize a multi-paragraph document, optionally running a Detect -> Rewrite -> Re-check loop."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Enter non-empty text to humanize.")
     if mode not in MODES:
@@ -603,63 +625,93 @@ def humanize_text(
     locked_clean = [s.strip() for s in (locked or []) if isinstance(s, str) and s.strip()][:20]
     parts = re.split(r"(\r?\n[ \t]*\r?\n+)", text)
 
-    rebuilt_parts: list[str] = []
-    all_changes: list[str] = []
-    all_notes: list[str] = []
-    para_idx = 0
-    used_engine = "local_humanizer_cpu"
+    def _run_once(round_num: int) -> tuple[str, list[str], list[str], str]:
+        rebuilt_parts: list[str] = []
+        all_changes: list[str] = []
+        all_notes: list[str] = []
+        para_idx = 0
+        used_engine = "local_humanizer_cpu"
 
-    for part in parts:
-        if not part.strip():
-            rebuilt_parts.append(part)
-            continue
-        para_idx += 1
-        if provider is not None:
-            used_engine = getattr(provider, "name", "local_llm")
-            revised, changes, notes = _humanize_paragraph_llm(
-                part,
-                mode=mode,
-                imperfections=imperfections,
-                locked=locked_clean,
-                provider=provider,
-                custom_instruction=custom_instruction,
-            )
-        else:
-            cjk_count = len(_CJK_RE.findall(part))
-            if cjk_count >= 12 and cjk_count >= len(re.findall(r"[A-Za-z]+", part)):
-                revised, changes, notes = _humanize_cjk_paragraph(
+        for part in parts:
+            if not part.strip():
+                rebuilt_parts.append(part)
+                continue
+            para_idx += 1
+            if provider is not None:
+                used_engine = getattr(provider, "name", "local_llm")
+                revised, changes, notes = _humanize_paragraph_llm(
                     part,
                     mode=mode,
                     imperfections=imperfections,
                     locked=locked_clean,
-                    seed=seed * 97 + para_idx * 13,
+                    provider=provider,
+                    custom_instruction=custom_instruction,
+                    round_num=round_num,
                 )
             else:
-                revised, changes, notes = _humanize_paragraph_rules(
-                    part,
-                    mode=mode,
-                    imperfections=imperfections,
-                    locked=locked_clean,
-                    seed=seed * 97 + para_idx * 13,
-                )
-        rebuilt_parts.append(revised)
-        all_changes.extend(changes)
-        all_notes.extend(notes)
+                cjk_count = len(_CJK_RE.findall(part))
+                if cjk_count >= 12 and cjk_count >= len(re.findall(r"[A-Za-z]+", part)):
+                    revised, changes, notes = _humanize_cjk_paragraph(
+                        part,
+                        mode=mode,
+                        imperfections=imperfections,
+                        locked=locked_clean,
+                        seed=(seed + round_num - 1) * 97 + para_idx * 13,
+                    )
+                else:
+                    revised, changes, notes = _humanize_paragraph_rules(
+                        part,
+                        mode=mode,
+                        imperfections=imperfections,
+                        locked=locked_clean,
+                        seed=(seed + round_num - 1) * 97 + para_idx * 13,
+                    )
+            rebuilt_parts.append(revised)
+            all_changes.extend(changes)
+            all_notes.extend(notes)
 
-    humanized = "".join(rebuilt_parts)
-    # Deduplicate summary lines while preserving order
-    unique_changes = list(dict.fromkeys(all_changes))
-    unique_notes = list(dict.fromkeys(all_notes))
+        return "".join(rebuilt_parts), list(dict.fromkeys(all_changes)), list(dict.fromkeys(all_notes)), used_engine
+
+    rounds = max(1, min(3, int(max_rounds))) if (auto_loop and scorer is not None) else 1
+    best_text, best_changes, best_notes, used_engine = _run_once(1)
+    best_score = None
+    best_result = None
+    rounds_run = 1
+
+    if scorer is not None:
+        rep = scorer(best_text)
+        best_score = rep.get("model_risk_score")
+        best_result = rep.get("result")
+        for r_idx in range(2, rounds + 1):
+            if best_result == "Human-like" or (isinstance(best_score, (int, float)) and best_score <= 0.42):
+                break
+            try:
+                cand_text, cand_changes, cand_notes, _ = _run_once(r_idx)
+                rounds_run = r_idx
+                cand_rep = scorer(cand_text)
+                cand_score = cand_rep.get("model_risk_score")
+                if isinstance(cand_score, (int, float)) and (
+                    best_score is None or cand_score < best_score
+                ):
+                    best_text, best_changes, best_notes = cand_text, cand_changes, cand_notes
+                    best_score = cand_score
+                    best_result = cand_rep.get("result")
+            except ValueError:
+                continue
+
+    if rounds_run > 1:
+        best_changes.append(f"Auto-loop refined over {rounds_run} rounds (best score kept)")
 
     return {
         "original": text,
-        "humanized": humanized,
-        "changed": humanized != text,
+        "humanized": best_text,
+        "changed": best_text != text,
         "mode": mode,
         "imperfections": imperfections,
         "seed": seed,
+        "rounds_run": rounds_run,
         "engine": used_engine,
-        "changes_summary": unique_changes,
-        "safety_notes": unique_notes,
-        "diff": _word_diff(text, humanized),
+        "changes_summary": best_changes,
+        "safety_notes": best_notes,
+        "diff": _word_diff(text, best_text),
     }

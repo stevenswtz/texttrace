@@ -42,6 +42,8 @@ py-modules = [
     "cjk_detector",
     "v7_detector",
     "v8_detector",
+    "v9_perplexity",
+    "mlx_rewriter",
     "v33_runtime",
     "v37_rhythm_features",
     "v37_rhythm_guard",

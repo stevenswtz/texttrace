@@ -381,9 +381,13 @@
         <span>Rewrite Engine</span>
         <div class="pill-seg" id="hum-eng-group">
           <button class="pill-seg-btn active" data-heng="cpu" type="button">Instant CPU</button>
-          <button class="pill-seg-btn" data-heng="llm" type="button">Local LLM</button>
+          <button class="pill-seg-btn" data-heng="llm" type="button">Neural AI (MLX / Ollama)</button>
         </div>
       </div>
+      <label class="field-group" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer">
+        <input id="hum-autoloop" type="checkbox" checked style="width:18px;height:18px" />
+        <span>Auto-Loop: re-check &amp; refine automatically until AI% drops</span>
+      </label>
       <label class="field-group" id="hum-llm-inst-wrap" hidden>
         <span>Custom tone instruction (Local LLM)</span>
         <input id="hum-instructions" class="field-input" type="text" placeholder="e.g. Natural university student voice" />
