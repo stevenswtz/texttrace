@@ -123,22 +123,42 @@ def compute_mlx_signals(text: str, *, max_tokens: int = 512) -> dict[str, Any]:
     }
 
 
+_REF_HEADING_RE = re.compile(r"(?im)^\s*(?:references|bibliography|works cited)\s*:?\s*$")
+
+
+def _strip_references(text: str) -> str:
+    """Exclude trailing References/Bibliography section (like Turnitin) so URLs/citations don't skew scoring."""
+    m = _REF_HEADING_RE.search(text)
+    if m and m.start() >= 200:
+        return text[: m.start()].strip()
+    return text.strip()
+
+
 def classify_v9(text: str, *, mode: str = "strict") -> dict[str, Any]:
     """V9 Deep Scan: fuse V7.1 / CJK v1.0 with zero-shot MLX Perplexity & Fast-DetectGPT curvature."""
     import v7_detector
 
-    t = (text or "").strip()
+    t = _strip_references(text or "")
     base_bundle = v7_detector.load_v7()
     base_res = v7_detector.classify_v7(base_bundle, t, mode=mode)
     base_score = base_res.get("score")
 
     sig = compute_mlx_signals(t)
     neural_p = sig["neural_ai_prob"]
+    ppl = sig["perplexity"]
+
+    # Ultra-low perplexity (PPL <= 24) on substantial prose is a strong signature of
+    # "plain-style / anti-cliché AI" where surface n-grams (V7.1) are fooled.
+    if ppl <= 24.0 and sig["tokens"] >= 60:
+        ppl_boost = 1.0 / (1.0 + math.exp(0.22 * (ppl - 26.0)))  # PPL=15 -> 0.92, PPL=20 -> 0.79
+        neural_p = max(neural_p, round(ppl_boost, 4))
 
     if isinstance(base_score, (int, float)):
-        # When MLX Perplexity & Curvature strongly indicate authentic Human prose (e.g. ESL / personal narrative),
-        # give MLX veto weight so surface n-grams don't cause false positives.
-        if sig["perplexity"] >= 95.0 and sig["curvature_z"] <= -7.5:
+        if ppl >= 95.0 and sig["curvature_z"] <= -7.5:
+            # Strong human perplexity veto (prevents ESL / casual human false positives)
+            score = 0.25 * float(base_score) + 0.75 * neural_p
+        elif ppl <= 22.0 and sig["tokens"] >= 60:
+            # Strong AI perplexity signal (catches plain-style / anti-cliché frontier AI)
             score = 0.25 * float(base_score) + 0.75 * neural_p
         else:
             score = 0.70 * float(base_score) + 0.30 * neural_p
