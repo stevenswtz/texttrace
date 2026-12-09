@@ -562,12 +562,19 @@ def _humanize_paragraph_llm(
         "subtle": "Add 1–2 subtle human quirks (drop an optional 'that', start a sentence with 'But' or 'So', or use slightly relaxed punctuation) so it doesn't feel 100% textbook-perfect.",
         "casual": "Include a few light, realistic human imperfections (informal phrasing, relaxed comma placement, a conversational aside or minor colloquial grammar quirk) while staying completely clear and readable.",
     }[imperfections]
-    retry_hint = (
-        " IMPORTANT: Previous draft still sounded too smooth/AI-like — break up the sentence order even more, "
-        "use sharper everyday wording, and make the rhythm noticeably more uneven and human."
-        if round_num > 1
-        else ""
-    )
+    retry_hint = ""
+    if round_num == 2:
+        retry_hint = (
+            " IMPORTANT: Rewrite from a totally fresh angle—flip the sentence order, start with a blunt 5–8 word "
+            "sentence, then follow with a longer concrete explanation. Avoid smooth textbook transitions and pick "
+            "unexpected everyday verbs instead of predictable corporate words."
+        )
+    elif round_num >= 3:
+        retry_hint = (
+            " CRITICAL: Make this sound unmistakably like a real person talking/writing informally—uneven sentence "
+            "lengths (short fragments mixed with longer thoughts), casual contractions, plain spoken phrasing, "
+            "and a couple of light natural imperfections. Zero polished essay tone."
+        )
 
     system = (
         f"{mode_prompt} {imp_prompt} {lang_hint}{retry_hint} "
@@ -578,9 +585,10 @@ def _humanize_paragraph_llm(
     if custom_instruction.strip():
         system += f" User preference: {custom_instruction.strip()[:240]}"
 
-    # Pass raw masked text (not JSON) for cleaner natural prose generation
+    # Higher temperature + repetition penalty breaks self-perplexity trap on local LLMs
+    temp = min(1.08, 0.86 + 0.10 * (round_num - 1))
     try:
-        generated = provider.generate(system, masked, temperature=min(0.95, 0.65 + 0.12 * (round_num - 1)))
+        generated = provider.generate(system, masked, temperature=temp)
     except TypeError:
         generated = provider.generate(system, json.dumps({"target": masked}, ensure_ascii=False))
 
@@ -592,6 +600,23 @@ def _humanize_paragraph_llm(
         except json.JSONDecodeError:
             pass
     restored = restore(generated.strip(), values)
+
+    # Post-LLM anti-cliché & natural imperfection polish so residual AI phrases never slip back in
+    if not is_cjk:
+        try:
+            restored, _, _ = _humanize_paragraph_rules(
+                restored, mode="polish", imperfections=imperfections, locked=locked, seed=round_num * 31
+            )
+        except ValueError:
+            pass
+    else:
+        try:
+            restored, _, _ = _humanize_cjk_paragraph(
+                restored, mode="polish", imperfections=imperfections, locked=locked, seed=round_num * 31
+            )
+        except ValueError:
+            pass
+
     safety_notes: list[str] = []
     if not is_cjk:
         try:

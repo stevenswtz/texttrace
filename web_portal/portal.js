@@ -610,7 +610,7 @@
           seed: state.humSeed,
           use_llm: state.humEngine === "llm",
           auto_loop: Boolean($("hum-autoloop") && $("hum-autoloop").checked),
-          max_rounds: 2,
+          max_rounds: 3,
           instructions: $("hum-instructions").value.trim(),
           rescan: true,
           engine: $("engine-select").value || state.defaultEngine || "v7_multiview",

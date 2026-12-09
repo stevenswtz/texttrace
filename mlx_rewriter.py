@@ -19,9 +19,9 @@ class DirectMLXProvider:
             return "MLX or local Qwen3-4B model files not available on this machine."
         return None
 
-    def generate(self, instruction: str, passage: str, *, temperature: float = 0.72, max_tokens: int = 512) -> str:
+    def generate(self, instruction: str, passage: str, *, temperature: float = 0.90, max_tokens: int = 512) -> str:
         from mlx_lm import generate as mlx_generate
-        from mlx_lm.sample_utils import make_sampler
+        from mlx_lm.sample_utils import make_logits_processors, make_sampler
 
         model, tokenizer, _ = _get_mlx_model()
         messages = [
@@ -38,7 +38,8 @@ class DirectMLXProvider:
         else:
             prompt = f"System: {instruction}\nUser: {passage}\nAssistant:"
 
-        sampler = make_sampler(temp=temperature, top_p=0.92)
+        sampler = make_sampler(temp=temperature, top_p=0.95, min_p=0.04)
+        logits_processors = make_logits_processors(repetition_penalty=1.12, repetition_context_size=48)
         with _LOCK:
             out = mlx_generate(
                 model,
@@ -46,6 +47,7 @@ class DirectMLXProvider:
                 prompt=prompt,
                 max_tokens=max_tokens,
                 sampler=sampler,
+                logits_processors=logits_processors,
                 verbose=False,
             )
         # Strip any accidental <think>...</think> blocks or surrounding quotes
