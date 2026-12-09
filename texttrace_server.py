@@ -28,7 +28,9 @@ import v7_detector
 import v8_detector
 import v9_perplexity
 import v10_detector
+import binoculars_mlx
 from writing_coach import (
+    CloudAPIProvider,
     CoachError,
     LocalMLX,
     LocalOpenAICompat,
@@ -73,6 +75,16 @@ _REPORT_LOCK = threading.Lock()
 _RECENT_REPORTS: "OrderedDict[str, dict]" = OrderedDict()
 MAX_SAVED_REPORTS = 24
 _RUNTIME_LLM_CFG: dict[str, str] = {"url": "", "model": ""}
+_RUNTIME_CLOUD_CFG: dict[str, str] = {"provider": "openai", "api_key": "", "base_url": "", "model": ""}
+
+
+def _active_cloud_provider() -> CloudAPIProvider:
+    return CloudAPIProvider(
+        provider_type=_RUNTIME_CLOUD_CFG["provider"],
+        api_key=_RUNTIME_CLOUD_CFG["api_key"],
+        base_url=_RUNTIME_CLOUD_CFG["base_url"],
+        model=_RUNTIME_CLOUD_CFG["model"],
+    )
 
 
 def _active_local_provider():
@@ -209,10 +221,27 @@ def list_engines_catalog() -> dict:
                 {"id": "high_recall", "label": "High Recall"},
             ],
         })
+    if binoculars_mlx.binoculars_available():
+        engines.insert(0, {
+            "id": "v11_binoculars",
+            "name": "V11 Binoculars Dual-Model (Qwen2.5-3B Base+Instruct + V7.1 · Recommended)",
+            "experimental": False,
+            "production_default": True,
+            "modes": [
+                {"id": "strict", "label": "Strict (Lowest FPR)"},
+                {"id": "balanced", "label": "Balanced"},
+                {"id": "sensitive", "label": "Sensitive"},
+                {"id": "high_recall", "label": "High Recall"},
+            ],
+        })
     default_eng = (
-        "v9_deep_mlx"
-        if v9_perplexity.v9_available()
-        else ("v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None))
+        "v11_binoculars"
+        if binoculars_mlx.binoculars_available()
+        else (
+            "v9_deep_mlx"
+            if v9_perplexity.v9_available()
+            else ("v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None))
+        )
     )
     return {"default_engine": default_eng, "engines": engines, "mlx_available": v9_perplexity.v9_available()}
 
@@ -221,7 +250,7 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
     if engine == "v2_cpu" and not verified_v2():
         raise ValueError("V2 integrity verification failed. Restore the verified local V2 artifact.")
     if engine not in {"v2_cpu", "v3_cpu", "v3_hybrid", v33_runtime.ENGINE, v37_runtime.ENGINE,
-                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid", "v9_deep_mlx", "v10_modernbert"}:
+                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid", "v9_deep_mlx", "v10_modernbert", "v11_binoculars"}:
         raise ValueError("Unsupported analysis engine.")
     t0 = perf_counter()
     words = len(tokens(text))
@@ -260,6 +289,25 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
             "threshold_low": v7_res["threshold_low"],
             **({"language_warning": v7_res["language_warning"]} if v7_res.get("language_warning") else {}),
             **({"short_text_warning": v7_res["short_text_warning"]} if v7_res.get("short_text_warning") else {}),
+        }
+    elif engine == "v11_binoculars":
+        eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
+        b_res = binoculars_mlx.classify_binoculars_hybrid(text, mode=eff)
+        out = {
+            "engine": "v11_binoculars",
+            "classification": b_res["result"],
+            "model_version": b_res["model_version"],
+            "score": b_res["score"],
+            "mode": eff,
+            "latency_ms": round((perf_counter() - t0) * 1000.0, 2),
+        }
+        diagnostics = {
+            "channels": b_res["channels"],
+            "threshold_high": b_res["threshold_high"],
+            "threshold_low": b_res["threshold_low"],
+            "binoculars_score": b_res["binoculars_score"],
+            "perplexity": b_res["perplexity"],
+            "mlx_ms": b_res["mlx_ms"],
         }
     elif engine == "v10_modernbert":
         eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
@@ -707,15 +755,22 @@ def _handle_humanize(req: Request) -> Response:
     locked = [str(s).strip() for s in (data.get("locked_terms") or []) if str(s).strip()][:20]
     seed = int(data.get("seed") or 1)
     use_llm = bool(data.get("use_llm", False))
+    use_cloud = bool(data.get("use_cloud", False))
     auto_loop = bool(data.get("auto_loop", False))
     max_rounds = int(data.get("max_rounds") or 2)
     custom_instruction = str(data.get("instructions") or "")
     rescan = bool(data.get("rescan", True))
     engine = str(data.get("engine") or ("v7_multiview" if v7_detector.v7_available() else "v2_cpu"))
-    detect_mode = str(data.get("detect_mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid", "v9_deep_mlx") else "balanced"))
+    detect_mode = str(data.get("detect_mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid", "v9_deep_mlx", "v10_modernbert") else "balanced"))
 
     provider = None
-    if use_llm:
+    if use_cloud:
+        cloud = _active_cloud_provider()
+        unavailable = cloud.availability()
+        if unavailable:
+            return _json_response({"error": unavailable, "code": "unavailable"}, status=503)
+        provider = cloud
+    elif use_llm:
         cand = _active_local_provider()
         if cand.availability() is None:
             provider = cand
@@ -954,6 +1009,28 @@ def create_wsgi_app(*, research_enabled=True):
             return _handle_humanize(req)
         if path == "/api/coach" and req.method == "POST":
             return _handle_coach(req)
+        if path == "/api/llm/cloud" and req.method in ("GET", "POST"):
+            if req.method == "POST":
+                data = req.get_json(silent=True) or {}
+                prov = str(data.get("provider") or "openai").strip().lower()
+                if prov not in CloudAPIProvider.PRESETS:
+                    return _json_response({"error": "Unsupported cloud provider."}, status=400)
+                _RUNTIME_CLOUD_CFG["provider"] = prov
+                if "api_key" in data:
+                    _RUNTIME_CLOUD_CFG["api_key"] = str(data.get("api_key") or "").strip()
+                _RUNTIME_CLOUD_CFG["base_url"] = str(data.get("base_url") or "").strip()
+                _RUNTIME_CLOUD_CFG["model"] = str(data.get("model") or "").strip()
+            active_c = _active_cloud_provider()
+            note_c = active_c.availability()
+            return _json_response({
+                "provider": active_c.provider_type,
+                "model": active_c.model,
+                "base_url": active_c.base_url,
+                "has_key": bool(active_c.api_key),
+                "ready": note_c is None,
+                "status": note_c or f"{active_c.name} ready",
+                "presets": {k: {"base_url": v[0], "model": v[1]} for k, v in CloudAPIProvider.PRESETS.items()},
+            })
         if path == "/api/llm/config" and req.method in ("GET", "POST"):
             if req.method == "POST":
                 data = req.get_json(silent=True) or {}

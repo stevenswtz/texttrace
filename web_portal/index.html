@@ -381,7 +381,8 @@
         <span>Rewrite Engine</span>
         <div class="pill-seg" id="hum-eng-group">
           <button class="pill-seg-btn active" data-heng="cpu" type="button">Instant CPU</button>
-          <button class="pill-seg-btn" data-heng="llm" type="button">Neural AI (MLX / Ollama)</button>
+          <button class="pill-seg-btn" data-heng="llm" type="button">Local MLX</button>
+          <button class="pill-seg-btn" data-heng="cloud" type="button">Cloud API</button>
         </div>
       </div>
       <label class="field-group" style="flex-direction:row;align-items:center;gap:10px;cursor:pointer">
@@ -458,6 +459,35 @@
           <span>Sensitivity</span>
           <select id="mode-select" class="field-input"></select>
         </label>
+      </div>
+
+      <div class="modal-section">
+        <div class="section-head">
+          <h3>Cloud Rewrite API (Optional BYOK)</h3>
+          <span class="section-sub">OpenAI · Claude · Gemini · OpenRouter</span>
+        </div>
+        <div id="cloud-status-detail" class="status-banner">Not configured (stays 100% local until you add a key)</div>
+        <label class="field-group">
+          <span>Provider</span>
+          <select id="cloud-provider" class="field-input">
+            <option value="openai">OpenAI (GPT-4o / GPT-4.1)</option>
+            <option value="claude">Anthropic Claude (Sonnet)</option>
+            <option value="gemini">Google Gemini (2.5 Flash / Pro)</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        </label>
+        <label class="field-group">
+          <span>Model Name</span>
+          <input id="cloud-model" class="field-input" type="text" placeholder="gpt-4o" />
+        </label>
+        <label class="field-group">
+          <span>API Key (stored in memory only)</span>
+          <input id="cloud-key" class="field-input" type="password" placeholder="sk-... / AIza..." autocomplete="off" />
+        </label>
+        <div class="modal-foot">
+          <button id="btn-clear-cloud" class="btn btn-secondary" type="button">Clear Key</button>
+          <button id="btn-save-cloud" class="btn btn-primary" type="button">Save Cloud API</button>
+        </div>
       </div>
 
       <div class="modal-section">

@@ -551,6 +551,7 @@
       ["hard_lr", "High-Precision Classifier"],
       ["style_hgb", "Sentence Rhythm & Style"],
       ["v10_modernbert", "V10 ModernBERT Neural (149M)"],
+      ["binoculars_dual_mlx", "V11 Binoculars Dual-Model (Base / Instruct)"],
       ["mlx_curvature", "MLX Perplexity & Curvature (V9 Deep)"],
       ["cjk_char_lr", "Chinese Phrasing Model"],
       ["cjk_style_hgb", "Chinese Sentence Rhythm"],
@@ -572,6 +573,7 @@
 
     const meta = [
       `Model: ${report.model_version || report.model_name || "Local"}`,
+      diag.binoculars_score != null ? `Binoculars Ratio: ${diag.binoculars_score}` : null,
       diag.perplexity != null ? `Neural Perplexity (PPL): ${diag.perplexity}` : null,
       diag.curvature_z != null ? `Curvature Z-Score: ${diag.curvature_z}` : null,
       report.latency_ms != null ? `Check time: ${report.latency_ms} ms` : null,
@@ -610,6 +612,7 @@
           locked_terms: locked,
           seed: state.humSeed,
           use_llm: state.humEngine === "llm",
+          use_cloud: state.humEngine === "cloud",
           auto_loop: Boolean($("hum-autoloop") && $("hum-autoloop").checked),
           max_rounds: 3,
           instructions: $("hum-instructions").value.trim(),
@@ -748,6 +751,40 @@
     } catch (_) {}
   }
 
+  async function loadCloudConfig() {
+    try {
+      const data = await api("/api/llm/cloud");
+      state._cloudPresets = data.presets || {};
+      $("cloud-provider").value = data.provider || "openai";
+      $("cloud-model").value = data.model || "";
+      $("cloud-status-detail").textContent = data.ready
+        ? `Ready: ${data.provider} (${data.model}) · Key saved in memory`
+        : "Not configured (stays 100% local until you add a key)";
+    } catch (_) {}
+  }
+
+  async function saveCloudConfig(clear = false) {
+    try {
+      const body = clear
+        ? { provider: $("cloud-provider").value, api_key: "", model: "" }
+        : {
+            provider: $("cloud-provider").value,
+            model: $("cloud-model").value.trim(),
+            ...($("cloud-key").value.trim() ? { api_key: $("cloud-key").value.trim() } : {}),
+          };
+      const res = await api("/api/llm/cloud", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      $("cloud-key").value = "";
+      showToast(clear ? "Cleared Cloud API key" : `Saved ${res.provider} (${res.model})`);
+      loadCloudConfig();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function loadLlmConfig(probe = false) {
     try {
       const data = await api(`/api/llm/config${probe ? "?probe=1" : ""}`);
@@ -846,6 +883,7 @@
     $("btn-open-settings").addEventListener("click", () => {
       openModal("modal-settings");
       loadLlmConfig(false);
+      loadCloudConfig();
     });
     $("btn-open-breakdown").addEventListener("click", () => openModal("modal-breakdown"));
     $("btn-open-rewrite-opts").addEventListener("click", () => openModal("modal-rewrite-opts"));
@@ -1003,7 +1041,7 @@
       b.addEventListener("click", () => {
         state.humEngine = b.dataset.heng;
         $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
-        $("hum-llm-inst-wrap").hidden = state.humEngine !== "llm";
+        $("hum-llm-inst-wrap").hidden = state.humEngine === "cpu";
       })
     );
     $("btn-run-humanize").addEventListener("click", () => {
@@ -1052,6 +1090,12 @@
 
     // Settings & History
     $("engine-select").addEventListener("change", syncModes);
+    $("cloud-provider").addEventListener("change", () => {
+      const p = state._cloudPresets && state._cloudPresets[$("cloud-provider").value];
+      if (p) $("cloud-model").value = p.model;
+    });
+    $("btn-save-cloud").addEventListener("click", () => saveCloudConfig(false));
+    $("btn-clear-cloud").addEventListener("click", () => saveCloudConfig(true));
     $("btn-probe-llm").addEventListener("click", () => loadLlmConfig(true));
     $("btn-save-llm").addEventListener("click", () => saveLlmConfig(false));
     $("btn-clear-llm").addEventListener("click", () => saveLlmConfig(true));

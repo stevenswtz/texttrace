@@ -394,6 +394,95 @@ class LocalOpenAICompat:
             raise CoachError("response", "Local OpenAI-compatible endpoint returned an unexpected payload.") from exc
 
 
+class CloudAPIProvider:
+    """Opt-in BYOK Cloud LLM provider for Rewrite Studio (OpenAI, Claude, Gemini, OpenRouter).
+
+    Only activated when the user explicitly supplies an API key in Settings or env vars.
+    Keys stay strictly in memory and are never written to disk or logs.
+    """
+
+    PRESETS = {
+        "openai": ("https://api.openai.com/v1", "gpt-4o"),
+        "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+        "openrouter": ("https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"),
+        "claude": ("https://api.anthropic.com/v1/messages", "claude-sonnet-4-20250514"),
+    }
+
+    def __init__(self, provider_type: str = "openai", api_key: str = "", base_url: str = "", model: str = "", timeout: int = 60):
+        self.provider_type = (provider_type or "openai").strip().lower()
+        default_url, default_model = self.PRESETS.get(self.provider_type, self.PRESETS["openai"])
+        self.api_key = (api_key or "").strip()
+        self.base_url = (base_url or default_url).strip().rstrip("/")
+        self.model = (model or default_model).strip()
+        self.timeout = max(10, min(180, int(timeout)))
+        self.name = f"cloud_{self.provider_type}:{self.model}"
+
+    def availability(self):
+        if not self.api_key:
+            return "No Cloud API key configured. Enter your API key in Settings to enable Cloud Rewrite."
+        if not self.base_url.startswith("https://"):
+            return "Cloud API URL must use https://."
+        return None
+
+    def generate(self, instruction: str, passage: str, *, temperature: float = 0.85, max_tokens: int = 1024) -> str:
+        unavailable = self.availability()
+        if unavailable:
+            raise CoachError("unavailable", unavailable)
+        from urllib import request as urlrequest, error as urlerror
+
+        if self.provider_type == "claude" or "api.anthropic.com" in self.base_url:
+            endpoint = self.base_url if self.base_url.endswith("/messages") else f"{self.base_url}/messages"
+            body = json.dumps({
+                "model": self.model,
+                "max_tokens": max_tokens,
+                "temperature": min(1.0, float(temperature)),
+                "system": instruction,
+                "messages": [{"role": "user", "content": passage}],
+            }).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": self.api_key,
+                "anthropic-version": "2023-06-01",
+            }
+        else:
+            endpoint = self.base_url if self.base_url.endswith("/chat/completions") else f"{self.base_url}/chat/completions"
+            body = json.dumps({
+                "model": self.model,
+                "temperature": min(1.3, float(temperature)),
+                "max_tokens": max_tokens,
+                "messages": [
+                    {"role": "system", "content": instruction},
+                    {"role": "user", "content": passage},
+                ],
+            }).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            }
+
+        req = urlrequest.Request(endpoint, data=body, headers=headers, method="POST")
+        try:
+            with urlrequest.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urlerror.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")[:200]
+            raise CoachError("runtime", f"Cloud API error ({exc.code}): {err_body}") from exc
+        except (urlerror.URLError, TimeoutError, OSError) as exc:
+            raise CoachError("runtime", f"Cloud API unreachable: {exc}") from exc
+
+        try:
+            data = json.loads(raw)
+            if "content" in data and isinstance(data["content"], list):
+                content = "".join(b.get("text", "") for b in data["content"] if isinstance(b, dict))
+            else:
+                content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise TypeError("Empty content")
+            return content.strip()
+        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            raise CoachError("response", "Cloud API returned an unexpected payload.") from exc
+
+
 def detect_loopback_llm(timeout: float = 0.35) -> dict | None:
     """Probe common loopback-only OpenAI-compatible servers (Ollama, LM Studio) with a tiny timeout."""
     from urllib import request as urlrequest, error as urlerror
