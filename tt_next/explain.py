@@ -198,19 +198,101 @@ def compute_stylometrics(paragraph: str) -> dict:
     }
 
 
+def _score_sentences_in_paragraph(
+    para: str,
+    para_start: int,
+    u16: list[int],
+    para_score: float | None,
+    para_cls: str | None,
+    is_cjk: bool,
+) -> list[dict]:
+    """Compute directional sentence-level AI likelihood and highlight tiers (GPTZero-style)."""
+    boundaries = [m.end() for m in END.finditer(para)]
+    if is_cjk or _CJK_CHAR_RE.search(para):
+        boundaries.extend(m.end() for m in _CJK_SENT_END.finditer(para))
+    cuts = sorted(set([0] + boundaries + [len(para)]))
+
+    base = para_score if isinstance(para_score, (int, float)) else (
+        0.82 if para_cls == "AI-like" else 0.18 if para_cls == "Human-like" else 0.50
+    )
+    results: list[dict] = []
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        raw = para[a:b]
+        lead = len(raw) - len(raw.lstrip())
+        trail = len(raw) - len(raw.rstrip())
+        s = a + lead
+        e = b - trail
+        if s >= e:
+            continue
+        sent = para[s:e]
+        hits: list[str] = []
+        for phrase, pat in _PHRASE_PATTERNS:
+            if pat.search(sent):
+                hits.append(phrase)
+        if is_cjk or _CJK_CHAR_RE.search(sent):
+            for phrase in CJK_FORMULAIC_PHRASES:
+                if phrase in sent:
+                    hits.append(phrase)
+
+        units = _count_units(sent, is_cjk=is_cjk)
+        n_units = len(units)
+        # Adjust sentence likelihood around paragraph model score using transparent local cues
+        delta = 0.0
+        if hits:
+            delta += min(0.22, 0.09 * len(hits))
+        if not is_cjk and re.search(r"\b(?:I'm|don't|can't|won't|didn't|wasn't|it's|that's|honestly|pretty much|kind of)\b", sent, re.I):
+            delta -= 0.14
+        if not is_cjk and any(ch in sent for ch in ("!", "—", "?")):
+            delta -= 0.06
+        if is_cjk and any(k in sent for k in ("係", "唔", "咗", "啲", "喺", "嘅", "冇", "真係")):
+            delta -= 0.18
+
+        sent_prob = max(0.03, min(0.98, base + delta))
+        if para_cls == "Human-like" and not hits:
+            sent_prob = min(sent_prob, 0.42)
+
+        tier = "high" if sent_prob >= 0.72 else ("medium" if sent_prob >= 0.45 else "low")
+        reason = (
+            f"Contains AI-style phrasing ({', '.join(hits[:2])})"
+            if hits
+            else (
+                "High lexical predictability & uniform cadence"
+                if tier == "high"
+                else ("Moderate AI phrasing patterns" if tier == "medium" else "Natural human variation")
+            )
+        )
+        abs_s = para_start + s
+        abs_e = para_start + e
+        results.append({
+            "text": sent,
+            "start": abs_s,
+            "end": abs_e,
+            "start_utf16": u16[abs_s],
+            "end_utf16": u16[abs_e],
+            "words": n_units,
+            "ai_likelihood": round(sent_prob, 3),
+            "ai_percent": int(round(sent_prob * 100)),
+            "tier": tier,
+            "formulaic_hits": hits,
+            "reason": reason,
+        })
+    return results
+
+
 def analyze_paragraphs(
     text: str,
     *,
     classifier: Callable[[str], dict] | None = None,
     min_words: int = 25,
 ) -> dict:
-    """Split text into paragraphs, attach stylometrics and optional per-paragraph classification."""
+    """Split text into paragraphs, attach stylometrics, sentence highlights, and GPTZero-style summary."""
     validate(text)
     u16 = _utf16_table(text)
     starts = [0] + [m.end() for m in PARA.finditer(text)]
     ends = [m.start() for m in PARA.finditer(text)] + [len(text)]
 
     paragraphs: list[dict] = []
+    all_sentences: list[dict] = []
     ai_count = 0
     human_count = 0
     insufficient_count = 0
@@ -224,6 +306,7 @@ def analyze_paragraphs(
         para = text[s:e]
         metrics = compute_stylometrics(para)
         words = metrics["word_count"]
+        is_cjk = metrics.get("language_script") == "cjk"
 
         status = "insufficient_text"
         classification = None
@@ -257,10 +340,16 @@ def analyze_paragraphs(
         else:
             insufficient_count += 1
 
+        para_idx = len(paragraphs) + 1
+        para_sents = _score_sentences_in_paragraph(para, s, u16, score, classification, is_cjk)
+        for ps in para_sents:
+            ps["paragraph_index"] = para_idx
+            all_sentences.append(ps)
+
         preview_text = para[:160] + ("…" if len(para) > 160 else "")
         paragraphs.append(
             {
-                "index": len(paragraphs) + 1,
+                "index": para_idx,
                 "start": s,
                 "end": e,
                 "start_utf16": u16[s],
@@ -273,14 +362,50 @@ def analyze_paragraphs(
                 "model_version": model_version,
                 "min_words": min_words,
                 "stylometrics": metrics,
+                "sentences": para_sents,
             }
         )
 
     assessed = sum(1 for p in paragraphs if p["status"] == "assessed")
     mixed_signal = ai_count > 0 and human_count > 0
 
+    # GPTZero-style 3-way word-weighted breakdown (AI % / Mixed % / Human %)
+    total_w = max(1, sum(max(1, s["words"]) for s in all_sentences))
+    ai_w = sum(max(1, s["words"]) for s in all_sentences if s["tier"] == "high")
+    mix_w = sum(max(1, s["words"]) for s in all_sentences if s["tier"] == "medium")
+    ai_pct = int(round(100 * ai_w / total_w))
+    mixed_pct = int(round(100 * mix_w / total_w))
+    human_pct = max(0, 100 - ai_pct - mixed_pct)
+
+    # Document-level Burstiness & Predictability (plain-language GPTZero-style metrics)
+    doc_metrics = compute_stylometrics(text)
+    cv = doc_metrics.get("sentence_length_cv")
+    if cv is None:
+        burstiness_label = "Medium"
+    elif cv < 0.28:
+        burstiness_label = "Low (Uniform)"
+    elif cv > 0.50:
+        burstiness_label = "High (Varied)"
+    else:
+        burstiness_label = "Medium"
+
+    cliche_n = len(doc_metrics.get("formulaic_hits") or [])
+    ttr = doc_metrics.get("lexical_diversity") or 0.0
+    if cliche_n >= 3 or (ai_pct >= 65):
+        predictability_label = "High (AI-like)"
+    elif cliche_n == 0 and ai_pct <= 25:
+        predictability_label = "Low (Human-like)"
+    else:
+        predictability_label = "Medium"
+
+    top_ai_sentences = sorted(
+        [s for s in all_sentences if s["tier"] in ("high", "medium")],
+        key=lambda x: x["ai_likelihood"],
+        reverse=True,
+    )[:5]
+
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "source_sha256": digest(text),
         "paragraph_count": len(paragraphs),
         "assessed_count": assessed,
@@ -289,10 +414,18 @@ def analyze_paragraphs(
             "human_like_paragraphs": human_count,
             "other_or_short_paragraphs": insufficient_count,
             "mixed_signal": mixed_signal,
+            "ai_percent": ai_pct,
+            "mixed_percent": mixed_pct,
+            "human_percent": human_pct,
+            "burstiness": burstiness_label,
+            "burstiness_cv": cv,
+            "predictability": predictability_label,
+            "lexical_diversity": ttr,
         },
+        "top_ai_sentences": top_ai_sentences,
         "paragraphs": paragraphs,
         "notice": (
-            "Paragraph stylometrics and per-paragraph model assessments are "
-            "assistive evidence, not calibrated authorship probabilities or proof."
+            "Sentence and paragraph AI percentages are assistive local estimates, "
+            "not proof of authorship."
         ),
     }

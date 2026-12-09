@@ -34,6 +34,7 @@
     humEngine: "cpu",
     humSeed: 1,
     activeParaIdx: null,
+    activeSentence: null,
     popSeed: 1,
     popRewrite: null,
   };
@@ -102,8 +103,9 @@
   function closeInlinePopover() {
     $("inline-popover").hidden = true;
     state.activeParaIdx = null;
+    state.activeSentence = null;
     state.popRewrite = null;
-    document.querySelectorAll(".hl-block.selected").forEach((el) => el.classList.remove("selected"));
+    document.querySelectorAll(".hl-block.selected, .hl-sent.selected").forEach((el) => el.classList.remove("selected"));
   }
 
   function openModal(id) {
@@ -296,6 +298,19 @@
     } else {
       notice.hidden = true;
     }
+
+    // GPTZero-style 3-way AI / Mixed / Human composition bar & profile metrics
+    const aiPct = typeof s.ai_percent === "number" ? s.ai_percent : 0;
+    const mixPct = typeof s.mixed_percent === "number" ? s.mixed_percent : 0;
+    const humPct = typeof s.human_percent === "number" ? s.human_percent : Math.max(0, 100 - aiPct - mixPct);
+    $("bar-ai").style.width = `${aiPct}%`;
+    $("bar-mixed").style.width = `${mixPct}%`;
+    $("bar-human").style.width = `${humPct}%`;
+    $("pct-ai").textContent = `${aiPct}%`;
+    $("pct-mixed").textContent = `${mixPct}%`;
+    $("pct-human").textContent = `${humPct}%`;
+    $("metric-pred").textContent = s.predictability || "—";
+    $("metric-burst").textContent = s.burstiness || "—";
   }
 
   function renderInspectCanvas(pa, fullText) {
@@ -305,94 +320,92 @@
       canvas.innerHTML = '<p class="empty-note">No passages found.</p>';
       return;
     }
+    const flatSents = [];
     canvas.innerHTML = paras
-      .map((p, idx) => {
-        const raw = fullText.slice(p.start_utf16, p.end_utf16);
-        const key = clsKey(p.classification);
-        const hits = (p.stylometrics && p.stylometrics.formulaic_hits) || [];
-        return `<div class="hl-block ${key}" data-pidx="${idx}" tabindex="0">${underlineFormulaic(raw, hits)}</div>`;
+      .map((p) => {
+        const sents = p.sentences || [];
+        if (!sents.length) {
+          const raw = fullText.slice(p.start_utf16, p.end_utf16);
+          return `<div class="hl-para-wrap">${esc(raw)}</div>`;
+        }
+        const inner = sents
+          .map((s) => {
+            const sidx = flatSents.length;
+            flatSents.push(s);
+            return `<span class="hl-sent ${esc(s.tier)}" data-sidx="${sidx}" title="${s.ai_percent}% AI likelihood — click to inspect or rewrite">${underlineFormulaic(s.text, s.formulaic_hits)}</span>`;
+          })
+          .join(" ");
+        return `<div class="hl-para-wrap">${inner}</div>`;
       })
       .join("");
 
-    canvas.querySelectorAll(".hl-block").forEach((el) => {
+    state._flatSents = flatSents;
+    canvas.querySelectorAll(".hl-sent").forEach((el) => {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
-        openInlinePopover(Number(el.dataset.pidx), el);
+        const s = flatSents[Number(el.dataset.sidx)];
+        if (s) openSentencePopover(s, el);
       });
     });
   }
 
   function renderPassagesRail(pa) {
-    const paras = pa.paragraphs || [];
-    $("passages-count").textContent = String(paras.length);
+    const top = pa.top_ai_sentences || [];
     const list = $("passages-list");
-    if (!paras.length) {
-      list.innerHTML = '<p class="empty-note">No passages detected.</p>';
+    $("passages-count").textContent = String(top.length);
+    if (!top.length) {
+      list.innerHTML = '<p class="empty-note">No strongly AI-like sentences flagged. Click any sentence on the left to inspect or polish it.</p>';
       return;
     }
-    list.innerHTML = paras
-      .map((p, idx) => {
-        const key = clsKey(p.classification);
-        const scoreStr = typeof p.score === "number" ? ` · ${Math.round(p.score * 100)}%` : "";
+    list.innerHTML = top
+      .map((s, idx) => {
+        const tagCls = s.tier === "high" ? "ai" : "uncertain";
+        const label = s.tier === "high" ? `${s.ai_percent}% AI` : `${s.ai_percent}% Mixed`;
         return `
-          <div class="passage-card" data-jump-pidx="${idx}">
+          <div class="passage-card" data-jump-start="${s.start_utf16}">
             <div class="passage-top">
-              <span class="passage-num">Passage ${p.index}</span>
-              <span class="status-tag ${key}">${esc(friendlyTag(p.classification))}${esc(scoreStr)}</span>
+              <span class="passage-num">Sentence #${idx + 1}</span>
+              <span class="status-tag ${tagCls}">${esc(label)}</span>
             </div>
-            <p class="passage-text">${esc(p.preview)}</p>
+            <p class="passage-text">${esc(s.text)}</p>
           </div>`;
       })
       .join("");
 
-    list.querySelectorAll("[data-jump-pidx]").forEach((card) => {
+    list.querySelectorAll("[data-jump-start]").forEach((card) => {
       card.addEventListener("click", () => {
-        const idx = Number(card.dataset.jumpPidx);
+        const startU16 = Number(card.dataset.jumpStart);
         setCanvasMode("inspect");
-        const target = $("inspect-canvas").querySelector(`[data-pidx="${idx}"]`);
-        if (target) {
+        const flat = state._flatSents || [];
+        const sidx = flat.findIndex((x) => x.start_utf16 === startU16);
+        const target = $("inspect-canvas").querySelector(`[data-sidx="${sidx}"]`);
+        if (target && flat[sidx]) {
           target.scrollIntoView({ behavior: "smooth", block: "center" });
-          setTimeout(() => openInlinePopover(idx, target), 180);
+          setTimeout(() => openSentencePopover(flat[sidx], target), 180);
         }
       });
     });
   }
 
-  function openInlinePopover(idx, anchorEl) {
-    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
-    const p = paras[idx];
-    if (!p) return;
-
-    document.querySelectorAll(".hl-block.selected").forEach((el) => el.classList.remove("selected"));
+  function openSentencePopover(sent, anchorEl) {
+    document.querySelectorAll(".hl-sent.selected").forEach((el) => el.classList.remove("selected"));
     anchorEl.classList.add("selected");
 
-    state.activeParaIdx = idx;
+    state.activeSentence = sent;
     state.popSeed = 1;
     state.popRewrite = null;
 
-    const key = clsKey(p.classification);
-    const scoreStr = typeof p.score === "number" ? ` · ${Math.round(p.score * 100)}%` : "";
-    $("pop-tag").className = `status-tag ${key}`;
-    $("pop-tag").textContent = `${friendlyTag(p.classification)}${scoreStr}`;
-
-    const m = p.stylometrics || {};
-    $("pop-meta").textContent = `${m.word_count || 0} ${m.language_script === "cjk" ? "chars" : "words"}`;
-
-    const hits = m.formulaic_hits || [];
-    if (hits.length) {
-      $("pop-reason").textContent = `Contains common AI phrases (${hits.slice(0, 3).join(", ")}). Rewriting will vary the wording and rhythm.`;
-    } else if (p.classification === "AI-like") {
-      $("pop-reason").textContent = "Sentence rhythm and phrasing patterns closely resemble AI-generated text.";
-    } else if (p.classification === "Human-like") {
-      $("pop-reason").textContent = "Reads naturally with varied human phrasing. You can still polish or rewrite it if you like.";
-    } else {
-      $("pop-reason").textContent = "Mixed or short passage. Click below to generate a natural human rewrite.";
-    }
+    const tagCls = sent.tier === "high" ? "ai" : sent.tier === "medium" ? "uncertain" : "human";
+    const label = sent.tier === "high" ? `${sent.ai_percent}% Likely AI` : sent.tier === "medium" ? `${sent.ai_percent}% Mixed` : `${sent.ai_percent}% Likely Human`;
+    $("pop-tag").className = `status-tag ${tagCls}`;
+    $("pop-tag").textContent = label;
+    $("pop-meta").textContent = `Passage ${sent.paragraph_index || 1} · ${sent.words} units`;
+    $("pop-reason").textContent = sent.reason || "Click below to rewrite this sentence into more natural human phrasing.";
 
     $("pop-preview-area").hidden = true;
     $("pop-rewrite-btn").hidden = false;
     $("pop-rewrite-btn").disabled = false;
-    $("pop-rewrite-btn").textContent = "Rewrite this passage";
+    $("pop-rewrite-btn").textContent = "Rewrite this sentence";
     $("pop-retry-btn").hidden = true;
     $("pop-accept-btn").hidden = true;
 
@@ -401,21 +414,20 @@
 
     const rect = anchorEl.getBoundingClientRect();
     const popW = Math.min(440, window.innerWidth - 32);
-    let left = Math.min(window.innerWidth - popW - 16, Math.max(16, rect.left + 16));
+    const left = Math.min(window.innerWidth - popW - 16, Math.max(16, rect.left + 12));
     let top = rect.bottom + 10;
-    if (top + 280 > window.innerHeight) {
-      top = Math.max(76, rect.top - 260);
+    if (top + 260 > window.innerHeight) {
+      top = Math.max(76, rect.top - 240);
     }
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
   }
 
   async function runInlineRewrite() {
-    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
-    const p = paras[state.activeParaIdx];
-    if (!p) return;
+    const s = state.activeSentence;
+    if (!s) return;
     const fullText = $("editor-text").value;
-    const snippet = fullText.slice(p.start_utf16, p.end_utf16);
+    const snippet = fullText.slice(s.start_utf16, s.end_utf16);
 
     const btn = $("pop-rewrite-btn");
     btn.disabled = true;
@@ -447,7 +459,6 @@
       btn.hidden = true;
       $("pop-retry-btn").hidden = false;
       $("pop-accept-btn").hidden = false;
-      // Keep expanded popover fully inside the viewport so action buttons are always reachable
       const pop = $("inline-popover");
       const curTop = parseFloat(pop.style.top) || 80;
       const maxTop = Math.max(76, window.innerHeight - pop.offsetHeight - 16);
@@ -455,20 +466,72 @@
     } catch (err) {
       showToast(err.message);
       btn.disabled = false;
-      btn.textContent = "Rewrite this passage";
+      btn.textContent = "Rewrite this sentence";
     }
   }
 
   function acceptInlineRewrite() {
-    const paras = (state.lastParagraphs && state.lastParagraphs.paragraphs) || [];
-    const p = paras[state.activeParaIdx];
-    if (!p || !state.popRewrite) return;
+    const s = state.activeSentence;
+    if (!s || !state.popRewrite) return;
     const fullText = $("editor-text").value;
-    $("editor-text").value = fullText.slice(0, p.start_utf16) + state.popRewrite + fullText.slice(p.end_utf16);
+    $("editor-text").value = fullText.slice(0, s.start_utf16) + state.popRewrite + fullText.slice(s.end_utf16);
     updateCounts();
     closeInlinePopover();
-    showToast("Replaced passage · Re-checking…");
+    showToast("Replaced sentence · Re-checking…");
     runCheck();
+  }
+
+  function openPrintableReport() {
+    closeMenus();
+    if (!state.lastReport || !state.lastParagraphs) return showToast("Run a check first");
+    const r = state.lastReport;
+    const pa = state.lastParagraphs;
+    const s = pa.summary || {};
+    const title = $("doc-title").value.trim() || "Untitled Document";
+    const pct = typeof r.model_risk_score === "number" ? `${Math.round(r.model_risk_score * 100)}%` : "—";
+    const parasHtml = (pa.paragraphs || [])
+      .map((p) => {
+        const inner = (p.sentences || [])
+          .map((x) => {
+            const bg = x.tier === "high" ? "#fee2e2" : x.tier === "medium" ? "#fef3c7" : "#dcfce7";
+            return `<span style="background:${bg};padding:2px 4px;border-radius:4px;" title="${x.ai_percent}% AI">${esc(x.text)}</span>`;
+          })
+          .join(" ");
+        return `<p style="margin:0 0 16px;line-height:1.9;font-size:16px">${inner}</p>`;
+      })
+      .join("");
+    const topRows = (pa.top_ai_sentences || [])
+      .map((x) => `<tr><td style="padding:8px;border-bottom:1px solid #e5e7eb;font-weight:700;color:#b91c1c;white-space:nowrap">${x.ai_percent}% AI</td><td style="padding:8px;border-bottom:1px solid #e5e7eb">${esc(x.text)}</td><td style="padding:8px;border-bottom:1px solid #e5e7eb;color:#6e6e73">${esc(x.reason)}</td></tr>`)
+      .join("");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>TextTrace Report — ${esc(title)}</title>
+      <style>body{font-family:-apple-system,BlinkMacSystemFont,Inter,PingFang HK,sans-serif;max-width:840px;margin:40px auto;padding:0 24px;color:#1d1d1f}
+      .bar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#eee;margin:12px 0}.ai{background:#c62828}.mx{background:#b45309}.hu{background:#15803d}
+      .card{border:1px solid #e5e5e7;border-radius:14px;padding:20px 24px;margin-bottom:20px}
+      @media print{.no-print{display:none}}</style></head><body>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
+        <div><h1 style="margin:0;font-size:24px">${esc(title)}</h1><div style="color:#6e6e73;margin-top:4px">TextTrace Local AI Analysis Report · ${esc(r.model_version || "")}</div></div>
+        <button class="no-print" onclick="window.print()" style="padding:10px 18px;border-radius:99px;border:0;background:#0071e3;color:#fff;font-weight:600;cursor:pointer">Print / Save PDF</button>
+      </div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <div style="font-size:22px;font-weight:700">${esc(friendlyVerdict(r.result))} (${pct})</div>
+          <div style="color:#6e6e73">Predictability: <strong>${esc(s.predictability || "—")}</strong> · Burstiness: <strong>${esc(s.burstiness || "—")}</strong></div>
+        </div>
+        <div class="bar"><div class="ai" style="width:${s.ai_percent || 0}%"></div><div class="mx" style="width:${s.mixed_percent || 0}%"></div><div class="hu" style="width:${s.human_percent || 0}%"></div></div>
+        <div style="display:flex;gap:24px;font-size:14px"><span>AI-generated: <strong>${s.ai_percent || 0}%</strong></span><span>Mixed: <strong>${s.mixed_percent || 0}%</strong></span><span>Human-written: <strong>${s.human_percent || 0}%</strong></span></div>
+      </div>
+      <div class="card"><h2 style="margin:0 0 14px;font-size:18px">Highlighted Document</h2>${parasHtml}</div>
+      ${topRows ? `<div class="card"><h2 style="margin:0 0 12px;font-size:18px">Top AI-Like Sentences</h2><table style="width:100%;border-collapse:collapse;font-size:14px">${topRows}</table></div>` : ""}
+      <p style="font-size:13px;color:#6e6e73">Assistive local estimate only — never use as sole proof of authorship.</p>
+      </body></html>`;
+    const win = window.open("", "_blank");
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } else {
+      showToast("Allow popups to open printable report");
+    }
   }
 
   function renderBreakdownModal(report) {
@@ -792,7 +855,7 @@
     });
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".popover-anchor")) closeMenus();
-      if (!e.target.closest("#inline-popover") && !e.target.closest(".hl-block") && !e.target.closest(".passage-card")) {
+      if (!e.target.closest("#inline-popover") && !e.target.closest(".hl-sent") && !e.target.closest(".passage-card")) {
         closeInlinePopover();
       }
     });
@@ -881,6 +944,7 @@
       e.target.value = "";
     });
 
+    $("btn-export-html-report").addEventListener("click", openPrintableReport);
     $("btn-export-json").addEventListener("click", () => {
       closeMenus();
       if (!state.lastReport) return;

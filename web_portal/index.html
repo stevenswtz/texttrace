@@ -156,14 +156,44 @@
 
               <div id="verdict-notice" class="notice-strip" hidden></div>
 
+              <!-- GPTZero-style 3-Way Composition Bar -->
+              <div class="comp-block">
+                <div class="comp-bar" role="img" aria-label="AI, Mixed, and Human proportion">
+                  <div id="bar-ai" class="comp-seg comp-ai" style="width:0%"></div>
+                  <div id="bar-mixed" class="comp-seg comp-mixed" style="width:0%"></div>
+                  <div id="bar-human" class="comp-seg comp-human" style="width:0%"></div>
+                </div>
+                <div class="comp-legend">
+                  <span><i class="lg-dot ai"></i>AI <strong id="pct-ai">0%</strong></span>
+                  <span><i class="lg-dot mixed"></i>Mixed <strong id="pct-mixed">0%</strong></span>
+                  <span><i class="lg-dot human"></i>Human <strong id="pct-human">0%</strong></span>
+                </div>
+              </div>
+
+              <!-- Predictability & Burstiness -->
+              <div class="profile-strip">
+                <div class="profile-cell">
+                  <span class="profile-k">Predictability</span>
+                  <strong id="metric-pred">—</strong>
+                </div>
+                <div class="profile-cell">
+                  <span class="profile-k">Burstiness</span>
+                  <strong id="metric-burst">—</strong>
+                </div>
+              </div>
+
               <div class="score-actions">
-                <button id="btn-open-breakdown" class="btn btn-secondary btn-full" type="button">View Full Breakdown</button>
+                <button id="btn-open-breakdown" class="btn btn-secondary btn-full" type="button">Full Breakdown</button>
                 <div class="popover-anchor">
                   <button id="btn-export-menu" class="btn btn-secondary" type="button">Export</button>
                   <div id="export-popover" class="menu-popover menu-right" hidden>
+                    <button id="btn-export-html-report" class="menu-item" type="button">
+                      <strong>Highlighted Report</strong>
+                      <span>GPTZero-style printable view</span>
+                    </button>
                     <button id="btn-export-pdf" class="menu-item" type="button">
-                      <strong>PDF Report</strong>
-                      <span>Formatted local summary</span>
+                      <strong>PDF Summary</strong>
+                      <span>Formatted local PDF</span>
                     </button>
                     <button id="btn-export-json" class="menu-item" type="button">
                       <strong>JSON Data</strong>
@@ -175,14 +205,14 @@
             </div>
           </section>
 
-          <!-- Categorized Passage Cards -->
+          <!-- Top Flagged Sentences (GPTZero-style) -->
           <section class="panel-card passages-card">
             <div class="card-header">
-              <h3>Passages</h3>
+              <h3>Top AI-Like Sentences</h3>
               <span id="passages-count" class="pill-muted">0</span>
             </div>
             <div id="passages-list" class="passages-list">
-              <p class="empty-note">Click any highlighted passage to inspect why it was flagged and rewrite it in place.</p>
+              <p class="empty-note">Click any highlighted sentence on the left to see its AI % and rewrite it in place.</p>
             </div>
           </section>
         </aside>

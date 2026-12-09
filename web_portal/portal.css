@@ -285,6 +285,75 @@ html, body {
   text-underline-offset: 4px;
 }
 
+/* Sentence-level GPTZero Highlights */
+.hl-para-wrap {
+  line-height: 1.95;
+  font-size: 17px;
+}
+.hl-sent {
+  padding: 2px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+.hl-sent:hover { box-shadow: 0 0 0 2px var(--accent); }
+.hl-sent.high { background: rgba(220, 38, 38, 0.16); border-bottom: 2px solid var(--ai-line); }
+.hl-sent.medium { background: rgba(217, 119, 6, 0.14); border-bottom: 2px solid var(--warn-line); }
+.hl-sent.low { background: rgba(22, 163, 74, 0.08); }
+.hl-sent.selected { box-shadow: 0 0 0 2px var(--accent); }
+
+/* GPTZero 3-way Composition Bar & Profile Strip */
+.comp-block { margin-top: 18px; }
+.comp-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+  gap: 2px;
+}
+.comp-seg { height: 100%; transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.comp-ai { background: var(--ai-ink); }
+.comp-mixed { background: var(--warn-ink); }
+.comp-human { background: var(--human-ink); }
+
+.comp-legend {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.comp-legend strong { color: var(--ink); font-weight: 700; }
+.lg-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.lg-dot.ai { background: var(--ai-ink); }
+.lg-dot.mixed { background: var(--warn-ink); }
+.lg-dot.human { background: var(--human-ink); }
+
+.profile-strip {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.profile-cell {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.profile-k { font-size: 13.5px; color: var(--ink-2); }
+.profile-cell strong { font-size: 14.5px; font-weight: 700; }
+
 .sheet-footer {
   padding: 16px 24px;
   border-top: 1px solid var(--border);
