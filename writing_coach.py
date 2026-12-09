@@ -402,9 +402,9 @@ class CloudAPIProvider:
     """
 
     PRESETS = {
-        "openai": ("https://api.openai.com/v1", "gpt-4o"),
-        "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
-        "openrouter": ("https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4"),
+        "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.8-flash"),
+        "openai": ("https://api.openai.com/v1", "gpt-4.1"),
+        "openrouter": ("https://openrouter.ai/api/v1", "google/gemini-3.8-flash"),
         "claude": ("https://api.anthropic.com/v1/messages", "claude-sonnet-4-20250514"),
     }
 
