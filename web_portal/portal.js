@@ -178,6 +178,14 @@
         .join("");
       if (state.defaultEngine) $("engine-select").value = state.defaultEngine;
       syncModes();
+      // Auto-select Neural AI (MLX) in Rewrite Studio when Apple Silicon MLX is available
+      if (cat.mlx_available) {
+        state.humEngine = "llm";
+        $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) =>
+          x.classList.toggle("active", x.dataset.heng === "llm")
+        );
+        $("hum-llm-inst-wrap").hidden = false;
+      }
     } catch (err) {
       showToast(err.message);
     }

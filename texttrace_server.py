@@ -185,9 +185,9 @@ def list_engines_catalog() -> dict:
     if v9_perplexity.v9_available():
         engines.insert(0, {
             "id": "v9_deep_mlx",
-            "name": "V9 Deep Scan (V7.1 + Apple Silicon MLX Perplexity)",
+            "name": "V9 Deep Scan (V7.1 + Apple Silicon MLX · Recommended)",
             "experimental": False,
-            "production_default": False,
+            "production_default": True,
             "modes": [
                 {"id": "strict", "label": "Strict (Lowest FPR)"},
                 {"id": "balanced", "label": "Balanced"},
@@ -195,8 +195,12 @@ def list_engines_catalog() -> dict:
                 {"id": "high_recall", "label": "High Recall"},
             ],
         })
-    default_eng = "v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None)
-    return {"default_engine": default_eng, "engines": engines}
+    default_eng = (
+        "v9_deep_mlx"
+        if v9_perplexity.v9_available()
+        else ("v7_multiview" if v7_detector.v7_available() else ("v2_cpu" if verified_v2() else None))
+    )
+    return {"default_engine": default_eng, "engines": engines, "mlx_available": v9_perplexity.v9_available()}
 
 
 def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode: str = "balanced", *, remember=True) -> dict:
