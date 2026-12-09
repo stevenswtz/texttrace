@@ -195,30 +195,35 @@ def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> d
         }
 
     scores, channels = score_v7_bundle(bundle, [t])
-    score = float(scores[0])
+    meta_score = float(scores[0])
     ch_vals = {k: round(float(v[0]), 4) for k, v in channels.items()}
 
-    # Guard 3: On short paragraphs (20–59 words), require lexical/char concordance so length-biased
-    # style features don't trigger false positives on casual short human paragraphs.
+    # Guard 3: On short passages (20–79 words), style_hgb and meta_domain_lr are biased by
+    # log_words (trained on longer documents). Use the length-invariant lexical/subword
+    # ensemble (word_lr + char_lr + hard_lr) so short human paragraphs aren't inflated to 80-90%.
     short_note = None
-    if len(latin_words) < 60:
-        short_note = f"Short passage ({len(latin_words)} words): lexical concordance guard applied."
-        lex_agree_ai = (
-            ch_vals["word_lr"] >= 0.65
-            and ch_vals["char_lr"] >= 0.55
-            and ch_vals["hard_lr"] >= 0.55
+    if len(latin_words) < 80:
+        short_note = f"Short passage ({len(latin_words)} words): length-invariant lexical/subword ensemble applied."
+        score = (
+            0.35 * ch_vals["word_lr"]
+            + 0.30 * ch_vals["char_lr"]
+            + 0.35 * ch_vals["hard_lr"]
         )
-        lex_agree_human = ch_vals["char_lr"] <= 0.40 and ch_vals["hard_lr"] <= 0.40
-        if score >= high_cut and lex_agree_ai:
+        short_high = {"strict": 0.72, "balanced": 0.65, "sensitive": 0.58, "high_recall": 0.52}.get(mode, 0.72)
+        short_low = 0.48
+        if score >= short_high and ch_vals["hard_lr"] >= 0.60:
             label = "AI-like"
-        elif score <= low_cut or lex_agree_human:
+        elif score <= short_low:
             label = "Human-like"
         else:
             label = "Uncertain"
+        eff_high, eff_low = short_high, short_low
     else:
-        if score >= high_cut:
+        score = meta_score
+        eff_high, eff_low = high_cut, low_cut
+        if score >= eff_high:
             label = "AI-like"
-        elif score <= low_cut:
+        elif score <= eff_low:
             label = "Human-like"
         else:
             label = "Uncertain"
@@ -226,8 +231,8 @@ def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> d
     out = {
         "result": label,
         "score": round(score, 6),
-        "threshold_high": round(high_cut, 6),
-        "threshold_low": round(low_cut, 6),
+        "threshold_high": round(eff_high, 6),
+        "threshold_low": round(eff_low, 6),
         "mode": mode,
         "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
         "channels": ch_vals,

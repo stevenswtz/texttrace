@@ -230,6 +230,40 @@ class V7DetectorTests(unittest.TestCase):
         # Reset runtime config
         client.post("/api/llm/config", json={"base_url": "", "model": ""})
 
+    def test_humanizer_endpoint_variations_and_protected_terms(self):
+        client = Client(texttrace_server.create_wsgi_app(research_enabled=True), Response)
+        src = (
+            "Furthermore, it is important to note that DeBERTa-v3 plays a pivotal role in transforming "
+            "workflows, which can significantly improve F1-score by 12%. In conclusion, organizations "
+            "must utilize comprehensive strategies."
+        )
+        r1 = client.post(
+            "/api/humanize",
+            json={
+                "text": src,
+                "mode": "deep",
+                "imperfections": "casual",
+                "locked_terms": ["DeBERTa-v3", "F1-score"],
+                "seed": 1,
+                "rescan": True,
+            },
+        )
+        self.assertEqual(r1.status_code, 200)
+        d1 = r1.get_json()
+        self.assertTrue(d1["changed"])
+        self.assertIn("DeBERTa-v3", d1["humanized"])
+        self.assertIn("F1-score", d1["humanized"])
+        self.assertIn("12%", d1["humanized"])
+        self.assertTrue(len(d1["changes_summary"]) >= 2)
+        self.assertIsNotNone(d1["rescan"])
+
+        r2 = client.post(
+            "/api/humanize",
+            json={"text": src, "mode": "deep", "imperfections": "casual", "locked_terms": ["DeBERTa-v3", "F1-score"], "seed": 2, "rescan": False},
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotEqual(d1["humanized"], r2.get_json()["humanized"])
+
     def test_v8_neural_hybrid_when_present(self):
         import v8_detector
         if not v8_detector.v8_available():

@@ -1,10 +1,13 @@
-/* TextTrace Local Web Portal — Clean Single-App Controller */
+/* TextTrace v0.4 — Flagship Detect & Humanize Local Controller */
 (() => {
   "use strict";
 
-  const SAMPLE_EN =
-    "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors. In conclusion, leveraging these solutions fosters enhanced productivity.\n\n" +
+  const SAMPLE_MIXED =
+    "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. In conclusion, leveraging these innovative solutions fosters enhanced productivity.\n\n" +
     "Honestly, I spilled iced coffee on my notes five minutes before the 9 a.m. standup, so half my sprint checklist turned into a brown smudge. Still, we tracked down the bug—a stale cache key was breaking pagination on older iPhones. Five-line fix, two unit tests, shipped before lunch.";
+
+  const SAMPLE_AI =
+    "Furthermore, it is important to note that artificial intelligence plays a pivotal role in transforming modern educational workflows. In order to utilize these comprehensive tools effectively, organizations must take into consideration a large number of ethical and operational factors, which can significantly impact long-term adoption. Moreover, leveraging these innovative solutions fosters enhanced productivity and streamlined workflows across diverse domains. In conclusion, teams must implement robust strategies to navigate this ever-evolving landscape.";
 
   const SAMPLE_ZH =
     "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術對教育與職場的影響不言而喻。與此同時，這也是一把雙刃劍，我們必須審慎面對。\n\n" +
@@ -19,6 +22,11 @@
     lastCoach: null,
     lastBatchCsv: "",
     undoStack: [],
+    humMode: "deep",
+    humImp: "subtle",
+    humEngine: "cpu",
+    humSeed: 1,
+    lastHum: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -43,8 +51,8 @@
 
   async function api(path, opts = {}) {
     const res = await fetch(path, opts);
-    const contentType = res.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("application/json")) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       return data;
@@ -60,6 +68,42 @@
     return "badge-neutral";
   }
 
+  function clsKey(label) {
+    if (label === "AI-like") return "ai";
+    if (label === "Human-like") return "human";
+    if (label === "Uncertain") return "uncertain";
+    return "";
+  }
+
+  /* Theme */
+  function initTheme() {
+    const saved = localStorage.getItem("tt_theme") || "light";
+    document.documentElement.setAttribute("data-theme", saved);
+  }
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    const next = cur === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("tt_theme", next);
+  }
+
+  /* Navigation */
+  function switchTab(tab) {
+    document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+    if (tab === "humanize") {
+      if (!$("hum-input").value.trim() && $("editor-text").value.trim()) {
+        $("hum-input").value = $("editor-text").value;
+      }
+    }
+    if (tab === "settings") {
+      loadDrafts();
+      loadHistory();
+      loadLlmConfig(false);
+    }
+  }
+
+  /* Counts */
   function updateCounts() {
     const text = $("editor-text").value;
     const trimmed = text.trim();
@@ -70,68 +114,6 @@
     $("count-words").textContent = cjk > latin ? `${units} chars/words` : `${units} words`;
     $("count-paras").textContent = `${paras} ${paras === 1 ? "paragraph" : "paragraphs"}`;
     $("count-chars").textContent = `${text.length.toLocaleString()} chars`;
-    populateRewriteParagraphs();
-  }
-
-  function getParagraphSpans(text) {
-    const spans = [];
-    const sep = /(?:\r?\n)[ \t]*(?:\r?\n)(?:[ \t]*\r?\n)*/g;
-    let start = 0;
-    let m;
-    while ((m = sep.exec(text)) !== null) {
-      const raw = text.slice(start, m.index);
-      if (raw.trim()) {
-        const s = start + (raw.length - raw.trimStart().length);
-        const e = start + raw.trimEnd().length;
-        spans.push({ start: s, end: e, text: text.slice(s, e) });
-      }
-      start = m.index + m[0].length;
-    }
-    const tail = text.slice(start);
-    if (tail.trim()) {
-      const s = start + (tail.length - tail.trimStart().length);
-      const e = start + tail.trimEnd().length;
-      spans.push({ start: s, end: e, text: text.slice(s, e) });
-    }
-    return spans;
-  }
-
-  function populateRewriteParagraphs() {
-    const sel = $("rewrite-para-select");
-    const spans = getParagraphSpans($("editor-text").value);
-    const prev = sel.value;
-    if (!spans.length) {
-      sel.innerHTML = '<option value="">No paragraphs in Workspace yet</option>';
-      return;
-    }
-    sel.innerHTML = spans
-      .map((sp, i) => {
-        const preview = sp.text.slice(0, 72).replace(/\s+/g, " ");
-        return `<option value="${i}">P${i + 1}: ${esc(preview)}${sp.text.length > 72 ? "…" : ""}</option>`;
-      })
-      .join("");
-    if (prev && Number(prev) < spans.length) sel.value = prev;
-  }
-
-  /* Navigation */
-  function switchTab(tab) {
-    document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
-    const titles = {
-      workspace: "Workspace",
-      coach: "Writing Coach",
-      tools: "Similarity & Batch",
-      settings: "History & Settings",
-    };
-    $("page-title").textContent = titles[tab] || "TextTrace";
-    if (tab === "coach") {
-      populateRewriteParagraphs();
-      if ($("editor-text").value.trim() && !state.lastCoach) runCoach();
-    }
-    if (tab === "settings") {
-      loadHistory();
-      loadLlmConfig(false);
-    }
   }
 
   /* Engines */
@@ -153,75 +135,23 @@
 
   function syncModes() {
     const eng = state.engines.find((e) => e.id === $("engine-select").value);
-    const modeSel = $("mode-select");
     const modes = (eng && eng.modes) || [{ id: "default", label: "Default" }];
-    modeSel.innerHTML = modes.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+    $("mode-select").innerHTML = modes
+      .map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`)
+      .join("");
   }
 
-  /* Drafts (SQLite) */
-  async function loadDrafts() {
-    try {
-      const data = await api("/api/drafts");
-      const list = $("drafts-list");
-      const drafts = data.drafts || [];
-      if (!drafts.length) {
-        list.innerHTML = '<div class="empty-hint">No saved drafts yet</div>';
-        return;
-      }
-      list.innerHTML = drafts
-        .map(
-          (d) => `
-          <div class="draft-item ${d.draft_id === state.currentDraftId ? "active" : ""}" data-id="${esc(d.draft_id)}">
-            <span class="draft-title" title="${esc(d.title || "Untitled")}">${esc(d.title || "Untitled")}</span>
-            <button class="draft-del" data-del="${esc(d.draft_id)}" title="Delete draft" type="button">×</button>
-          </div>`
-        )
-        .join("");
-      list.querySelectorAll(".draft-item").forEach((row) => {
-        row.addEventListener("click", async (e) => {
-          if (e.target.dataset.del) {
-            e.stopPropagation();
-            await api(`/api/drafts/${encodeURIComponent(e.target.dataset.del)}`, { method: "DELETE" });
-            if (state.currentDraftId === e.target.dataset.del) state.currentDraftId = null;
-            showToast("Draft deleted");
-            loadDrafts();
-            return;
-          }
-          const full = await api(`/api/drafts/${encodeURIComponent(row.dataset.id)}`);
-          state.currentDraftId = full.draft_id;
-          $("doc-title").value = full.title || "Untitled draft";
-          $("editor-text").value = full.text || "";
-          state.lastCoach = null;
-          updateCounts();
-          switchTab("workspace");
-          loadDrafts();
-          showToast(`Loaded "${full.title || "Untitled"}"`);
-        });
-      });
-    } catch (_) {
-      /* ignore */
-    }
+  /* =========================================================
+     DETECT WORKFLOW
+     ========================================================= */
+  function setEditorView(mode) {
+    const isHl = mode === "highlights";
+    $("view-edit-btn").classList.toggle("active", !isHl);
+    $("view-hl-btn").classList.toggle("active", isHl);
+    $("editor-text").hidden = isHl;
+    $("highlight-view").hidden = !isHl;
   }
 
-  async function saveDraft() {
-    const title = $("doc-title").value.trim() || "Untitled draft";
-    const text = $("editor-text").value;
-    if (!text.trim()) return showToast("Nothing to save yet");
-    try {
-      const saved = await api("/api/drafts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft_id: state.currentDraftId, title, text }),
-      });
-      state.currentDraftId = saved.draft_id;
-      loadDrafts();
-      showToast("Draft saved locally to SQLite");
-    } catch (err) {
-      showToast(`Save failed: ${err.message}`);
-    }
-  }
-
-  /* Analysis */
   async function runAnalysis() {
     const text = $("editor-text").value;
     if (!text.trim()) return showToast("Paste or upload text first");
@@ -231,7 +161,6 @@
     const btn = $("btn-analyze");
     btn.disabled = true;
     btn.textContent = "Analyzing…";
-
     try {
       const [report, paras] = await Promise.all([
         api("/api/analyze", {
@@ -248,7 +177,9 @@
       state.lastReport = report;
       state.lastParagraphs = paras;
       renderVerdict(report);
-      renderParagraphs(paras);
+      renderParagraphs(paras, text);
+      renderHighlightView(paras, text);
+      $("view-hl-btn").disabled = false;
       loadHistory();
     } catch (err) {
       showToast(`Analysis error: ${err.message}`);
@@ -267,18 +198,16 @@
     badge.textContent = report.result || "Uncertain";
 
     const score = report.model_risk_score;
-    const meterWrap = $("meter-wrap");
-    const meterFill = $("meter-fill");
+    const gaugeWrap = $("gauge-wrap");
+    const gaugeFill = $("gauge-fill");
     if (typeof score === "number" && Number.isFinite(score)) {
-      $("verdict-score").textContent = `Signal score ${(score * 100).toFixed(1)}%`;
-      meterWrap.hidden = false;
-      meterFill.style.width = `${Math.max(4, Math.min(100, score * 100))}%`;
-      meterFill.className = `meter-fill ${
-        report.result === "AI-like" ? "ai" : report.result === "Human-like" ? "human" : "uncertain"
-      }`;
+      $("verdict-score").textContent = `${(score * 100).toFixed(1)}%`;
+      gaugeWrap.hidden = false;
+      gaugeFill.style.width = `${Math.max(4, Math.min(100, score * 100))}%`;
+      gaugeFill.className = `gauge-fill ${clsKey(report.result)}`;
     } else {
       $("verdict-score").textContent = "";
-      meterWrap.hidden = true;
+      gaugeWrap.hidden = true;
     }
 
     const diag = report.v50_diagnostics || {};
@@ -293,26 +222,89 @@
       warnBox.hidden = true;
     }
 
+    // Channel breakdown bars
+    const ch = diag.channels || {};
+    const chKeys = [
+      ["word_lr", "Word Lexical"],
+      ["char_lr", "Subword Char"],
+      ["hard_lr", "Hard-Neg Linear"],
+      ["style_hgb", "Stylometric"],
+    ].filter(([k]) => typeof ch[k] === "number");
+
+    if (chKeys.length) {
+      $("channels-box").hidden = false;
+      $("channels-grid").innerHTML = chKeys
+        .map(([k, label]) => {
+          const pct = Math.round(ch[k] * 100);
+          return `
+            <div class="ch-row">
+              <div class="ch-top"><span>${esc(label)}</span><span>${pct}%</span></div>
+              <div class="ch-bar"><div class="ch-fill" style="width:${pct}%"></div></div>
+            </div>`;
+        })
+        .join("");
+    } else {
+      $("channels-box").hidden = true;
+    }
+
     const bits = [
       `Model: ${report.model_version || report.model_name || "local"}`,
-      report.latency_ms != null ? `Latency: ${report.latency_ms} ms` : null,
-      report.words != null ? `${report.words} English tokens` : null,
+      report.latency_ms != null ? `${report.latency_ms} ms` : null,
+      report.words != null ? `${report.words} tokens` : null,
     ].filter(Boolean);
     $("verdict-meta").innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join("");
   }
 
-  function renderParagraphs(pa) {
+  function sendToHumanizer(snippet) {
+    $("hum-input").value = snippet;
+    state.humSeed = 1;
+    switchTab("humanize");
+    runHumanize();
+  }
+
+  function renderHighlightView(pa, fullText) {
+    const box = $("highlight-view");
+    const paras = pa.paragraphs || [];
+    if (!paras.length) {
+      box.innerHTML = '<div class="muted-hint">No paragraphs found.</div>';
+      return;
+    }
+    box.innerHTML = paras
+      .map((p) => {
+        const raw = fullText.slice(p.start_utf16, p.end_utf16);
+        const key = clsKey(p.classification);
+        const scoreStr = typeof p.score === "number" ? ` · ${(p.score * 100).toFixed(0)}%` : "";
+        return `
+          <div class="hl-para ${key}">
+            <div>${esc(raw)}</div>
+            <div class="hl-para-foot">
+              <span><strong>P${p.index}</strong> · ${esc(p.classification || p.status)}${esc(scoreStr)}</span>
+              <button class="chip-btn" data-hl-hum="${p.index - 1}" type="button">Humanize P${p.index} →</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+    box.querySelectorAll("[data-hl-hum]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = paras[Number(btn.dataset.hlHum)];
+        if (p) sendToHumanizer(fullText.slice(p.start_utf16, p.end_utf16));
+      });
+    });
+  }
+
+  function renderParagraphs(pa, fullText) {
     const s = pa.summary || {};
     $("paras-summary").textContent =
       `${pa.paragraph_count} paragraph(s) · ${s.ai_like_paragraphs || 0} AI-like · ${s.human_like_paragraphs || 0} Human-like` +
-      (s.mixed_signal ? " · Mixed signal detected" : "");
+      (s.mixed_signal ? " · Mixed signal" : "");
 
-    const container = $("paras-list");
-    if (!pa.paragraphs || !pa.paragraphs.length) {
-      container.innerHTML = '<div class="empty-hint">No paragraphs detected.</div>';
+    const list = $("paras-list");
+    const paras = pa.paragraphs || [];
+    if (!paras.length) {
+      list.innerHTML = '<div class="muted-hint">No paragraphs detected.</div>';
       return;
     }
-    container.innerHTML = pa.paragraphs
+    list.innerHTML = paras
       .map((p) => {
         const m = p.stylometrics || {};
         const cls = p.classification || (p.status === "insufficient_text" ? "Short (<25w)" : p.status);
@@ -321,15 +313,18 @@
           `${m.word_count || 0} ${m.language_script === "cjk" ? "units" : "words"}`,
           `${m.sentence_count || 0} sents`,
           m.sentence_length_cv != null ? `CV ${m.sentence_length_cv}` : null,
-          `TTR ${m.lexical_diversity != null ? m.lexical_diversity : "—"}`,
+          `TTR ${m.lexical_diversity ?? "—"}`,
           m.formulaic_hits && m.formulaic_hits.length ? `${m.formulaic_hits.length} formulaic cues` : null,
         ].filter(Boolean);
         const notes = (m.evidence_notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
         return `
-          <div class="para-item" data-start="${p.start_utf16}" data-end="${p.end_utf16}">
+          <div class="para-item">
             <div class="para-head">
-              <span class="para-idx">Paragraph ${p.index}</span>
-              <span class="badge ${badgeClass(p.classification)}">${esc(cls)}${esc(scoreStr)}</span>
+              <strong>Paragraph ${p.index}</strong>
+              <div class="btn-group">
+                <span class="badge ${badgeClass(p.classification)}">${esc(cls)}${esc(scoreStr)}</span>
+                <button class="chip-btn" data-para-hum="${p.index - 1}" type="button">Humanize →</button>
+              </div>
             </div>
             <p class="para-preview">${esc(p.preview)}</p>
             <div class="metrics-row">${chips.map((c) => `<span class="metric-chip">${esc(c)}</span>`).join("")}</div>
@@ -337,138 +332,62 @@
           </div>`;
       })
       .join("");
-
-    container.querySelectorAll(".para-item").forEach((item) => {
-      item.addEventListener("click", () => {
-        const ta = $("editor-text");
-        const start = Number(item.dataset.start);
-        const end = Number(item.dataset.end);
-        ta.focus();
-        ta.setSelectionRange(start, end);
-      });
-    });
-  }
-
-  /* Writing Coach */
-  async function runCoach() {
-    const text = $("editor-text").value;
-    if (!text.trim()) return showToast("Add text in Workspace first");
-    const locked = $("locked-terms")
-      .value.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const btn = $("btn-run-coach");
-    btn.disabled = true;
-    btn.textContent = "Reviewing…";
-    try {
-      const data = await api("/api/coach", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, locked_terms: locked }),
-      });
-      state.lastCoach = data;
-      renderCoach(data);
-    } catch (err) {
-      showToast(`Coach error: ${err.message}`);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Review Draft";
-    }
-  }
-
-  function renderCoach(data) {
-    const llmReady = data.local_llm_available;
-    $("coach-llm-banner").innerHTML = llmReady
-      ? `<strong>Local LLM ready:</strong> ${esc(data.local_llm_provider)} — both deterministic rules and local AI rewrites are enabled.`
-      : `<strong>Deterministic Copyedit Active:</strong> ${esc(data.local_llm_status_note)} (You can connect Ollama / LM Studio in <em>History &amp; Settings</em>.)`;
-
-    const hasSafe = (data.paragraphs || []).some((p) => p.light_revision && p.light_revision !== p.original);
-    $("btn-apply-all-safe").disabled = !hasSafe;
-
-    const root = $("coach-results");
-    if (!data.paragraphs || !data.paragraphs.length) {
-      root.innerHTML = '<div class="empty-hint">No paragraphs found.</div>';
-      return;
-    }
-    root.innerHTML = data.paragraphs
-      .map((p) => {
-        const findings = (p.findings || [])
-          .map(
-            (f) => `
-            <div class="finding-item">
-              <strong>${esc(f.passage)}</strong> — ${esc(f.reason)}
-              <div style="color:var(--ink-soft)">Suggestion: ${esc(f.revision)} · ${esc(f.change)}</div>
-            </div>`
-          )
-          .join("");
-        const hasEdit = p.light_revision && p.light_revision !== p.original;
-        return `
-          <div class="coach-card">
-            <div class="para-head">
-              <span class="para-idx">Paragraph ${p.index} (${p.words} words)</span>
-              ${hasEdit ? `<button class="btn btn-secondary btn-sm" data-apply-idx="${p.index - 1}" type="button">Apply Safe Copyedit</button>` : '<span class="metric-chip">No rule edits needed</span>'}
-            </div>
-            ${findings || '<div class="empty-hint">No style warnings flagged in this paragraph.</div>'}
-            ${hasEdit ? `<div class="diff-box"><strong>Suggested copyedit:</strong>\n${esc(p.light_revision)}</div>` : ""}
-          </div>`;
-      })
-      .join("");
-
-    root.querySelectorAll("[data-apply-idx]").forEach((btn) => {
+    list.querySelectorAll("[data-para-hum]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const idx = Number(btn.dataset.applyIdx);
-        const p = state.lastCoach.paragraphs[idx];
-        if (!p || !p.light_revision) return;
-        applyEditorReplacement(p.original, p.light_revision);
-        runCoach();
+        const p = paras[Number(btn.dataset.paraHum)];
+        if (p) sendToHumanizer(fullText.slice(p.start_utf16, p.end_utf16));
       });
     });
   }
 
-  function applyEditorReplacement(before, after) {
-    const ta = $("editor-text");
-    if (!ta.value.includes(before)) return showToast("Original paragraph changed; re-run Review Draft");
-    state.undoStack.push(ta.value);
-    $("btn-undo-edit").disabled = false;
-    ta.value = ta.value.replace(before, after);
-    updateCounts();
-    showToast("Applied guarded copyedit to Workspace");
+  /* =========================================================
+     HUMANIZE STUDIO WORKFLOW
+     ========================================================= */
+  function setHumOutputView(mode) {
+    const isDiff = mode === "diff";
+    $("hum-view-clean").classList.toggle("active", !isDiff);
+    $("hum-view-diff").classList.toggle("active", isDiff);
+    $("hum-output").hidden = isDiff;
+    $("hum-diff-view").hidden = !isDiff;
   }
 
-  async function previewRewrite() {
-    const text = $("editor-text").value;
-    const spans = getParagraphSpans(text);
-    const idx = Number($("rewrite-para-select").value);
-    if (!spans[idx]) return showToast("Select a valid paragraph first");
-    const sp = spans[idx];
-    const locked = $("locked-terms")
+  async function runHumanize() {
+    const text = $("hum-input").value;
+    if (!text.trim()) return showToast("Paste text into Original Text first");
+    const locked = $("hum-locked")
       .value.split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const method = $("rewrite-method").value;
-    const mode = $("rewrite-mode").value;
-    const instructions = $("rewrite-instructions").value.trim();
-
-    const btn = $("btn-preview-rewrite");
+    const btn = $("btn-run-humanize");
     btn.disabled = true;
-    btn.textContent = "Generating preview…";
-    const box = $("rewrite-preview-box");
+    btn.textContent = "Humanizing…";
+
     try {
-      const prop = await api("/api/rewrite/preview", {
+      const res = await api("/api/humanize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          start_utf16: sp.start,
-          end_utf16: sp.end,
-          method,
-          mode,
-          strength: method === "rules" ? "light" : "balanced",
+          mode: state.humMode,
+          imperfections: state.humImp,
           locked_terms: locked,
-          instructions: method === "local" ? instructions : "",
+          seed: state.humSeed,
+          use_llm: state.humEngine === "llm",
+          instructions: $("hum-instructions").value.trim(),
+          rescan: true,
+          engine: $("engine-select").value,
+          detect_mode: $("mode-select").value,
         }),
       });
-      const diffHtml = (prop.diff || [])
+      state.lastHum = res;
+      $("hum-output").value = res.humanized || "";
+      $("btn-hum-variation").disabled = false;
+      $("btn-hum-copy").disabled = false;
+      $("btn-hum-apply").disabled = false;
+      $("hum-view-diff").disabled = false;
+
+      // Render word diff
+      const diffHtml = (res.diff || [])
         .map((d) => {
           if (d.op === "equal") return esc(d.after);
           let out = "";
@@ -477,57 +396,109 @@
           return out;
         })
         .join("");
-      const changed = prop.revision && prop.revision !== sp.text;
-      box.hidden = false;
-      box.innerHTML = `
-        <div class="para-head">
-          <span class="para-idx">Diff Preview (${esc(prop.engine || method)})</span>
-          ${changed ? `<button id="btn-accept-rewrite" class="btn btn-primary btn-sm" type="button">Apply to Workspace</button>` : '<span class="metric-chip">No changes suggested</span>'}
-        </div>
-        <div class="diff-box">${diffHtml || esc(prop.revision || sp.text)}</div>
-        ${prop.safety_notes && prop.safety_notes.length ? `<div class="warning-box">${esc(prop.safety_notes.join(" "))}</div>` : ""}`;
-      const acc = $("btn-accept-rewrite");
-      if (acc) {
-        acc.addEventListener("click", () => {
-          state.undoStack.push(text);
-          $("btn-undo-edit").disabled = false;
-          $("editor-text").value = text.slice(0, sp.start) + prop.revision + text.slice(sp.end);
-          updateCounts();
-          box.hidden = true;
-          showToast("Applied rewrite to Workspace");
-        });
+      $("hum-diff-view").innerHTML = diffHtml || esc(res.humanized);
+
+      // Render Before -> After score badges
+      const rs = res.rescan;
+      if (rs) {
+        const bScore = typeof rs.before_score === "number" ? ` · ${(rs.before_score * 100).toFixed(0)}%` : "";
+        const aScore = typeof rs.after_score === "number" ? ` · ${(rs.after_score * 100).toFixed(0)}%` : "";
+        $("hum-before-badge").className = `badge ${badgeClass(rs.before_result)}`;
+        $("hum-before-badge").textContent = `Before: ${rs.before_result || "—"}${bScore}`;
+        $("hum-after-badge").className = `badge ${badgeClass(rs.after_result)}`;
+        $("hum-after-badge").textContent = `After: ${rs.after_result || "—"}${aScore}`;
+      } else {
+        $("hum-after-badge").className = "badge badge-neutral";
+        $("hum-after-badge").textContent = res.changed ? "Rewritten" : "No changes";
+      }
+
+      // Changes chips
+      const chBox = $("hum-changes");
+      if (res.changes_summary && res.changes_summary.length) {
+        chBox.hidden = false;
+        chBox.innerHTML = res.changes_summary.map((c) => `<span class="change-chip">${esc(c)}</span>`).join("");
+      } else {
+        chBox.hidden = true;
+      }
+
+      const notesBox = $("hum-notes");
+      if (res.safety_notes && res.safety_notes.length) {
+        notesBox.hidden = false;
+        notesBox.textContent = res.safety_notes.join(" ");
+      } else {
+        notesBox.hidden = true;
       }
     } catch (err) {
-      box.hidden = false;
-      box.innerHTML = `<div class="warning-box">${esc(err.message)}</div>`;
+      showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Preview Rewrite Diff";
+      btn.textContent = "Humanize & Re-Scan";
     }
   }
 
-  /* Similarity & Batch */
+  /* =========================================================
+     COACH, TOOLS, SETTINGS & HISTORY
+     ========================================================= */
+  async function runCoach() {
+    const text = $("editor-text").value;
+    if (!text.trim()) return showToast("Add text in the Detect tab first");
+    try {
+      const data = await api("/api/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      state.lastCoach = data;
+      const root = $("coach-results");
+      root.innerHTML = (data.paragraphs || [])
+        .map((p) => {
+          const findings = (p.findings || [])
+            .map((f) => `<div style="font-size:12.5px;margin-top:4px"><strong>${esc(f.passage)}</strong> — ${esc(f.reason)} <span style="color:var(--ink-3)">(${esc(f.revision)})</span></div>`)
+            .join("");
+          const hasEdit = p.light_revision && p.light_revision !== p.original;
+          return `
+            <div class="para-item">
+              <div class="para-head">
+                <strong>Paragraph ${p.index} (${p.words}w)</strong>
+                ${hasEdit ? `<button class="btn btn-secondary btn-sm" data-coach-apply="${p.index - 1}" type="button">Apply Safe Copyedit</button>` : '<span class="metric-chip">Clean</span>'}
+              </div>
+              ${findings || '<div class="muted-hint">No rule findings.</div>'}
+            </div>`;
+        })
+        .join("");
+      root.querySelectorAll("[data-coach-apply]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = state.lastCoach.paragraphs[Number(btn.dataset.coachApply)];
+          const ta = $("editor-text");
+          if (p && p.light_revision && ta.value.includes(p.original)) {
+            state.undoStack.push(ta.value);
+            $("btn-undo-edit").disabled = false;
+            ta.value = ta.value.replace(p.original, p.light_revision);
+            updateCounts();
+            showToast("Applied safe copyedit");
+            runCoach();
+          }
+        });
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function runSimilarity() {
     const doc = $("editor-text").value;
     const ref = $("sim-ref-text").value;
     const refId = $("sim-ref-id").value.trim() || "Reference-1";
-    if (!doc.trim() || !ref.trim()) return showToast("Provide both Workspace text and Reference text");
+    if (!doc.trim() || !ref.trim()) return showToast("Provide both Draft text and Reference text");
     try {
       const data = await api("/api/similarity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ document: doc, reference: ref, reference_id: refId, minimum_words: 8 }),
       });
-      const out = $("sim-results");
-      if (!data.hit_count) {
-        out.innerHTML = '<div class="status-box">No exact overlapping passages (≥ 8 words) found.</div>';
-        return;
-      }
-      out.innerHTML =
-        `<div class="status-box"><strong>${data.hit_count}</strong> exact overlap(s) found with ${esc(data.reference_id)}:</div>` +
-        data.hits
-          .map((h) => `<div class="diff-box" style="margin-top:8px">${esc(h.excerpt || JSON.stringify(h))}</div>`)
-          .join("");
+      $("sim-results").innerHTML = !data.hit_count
+        ? '<div class="status-box">No exact overlapping passages (≥ 8 words) found.</div>'
+        : `<div class="status-box"><strong>${data.hit_count}</strong> exact overlap(s) with ${esc(data.reference_id)}</div>`;
     } catch (err) {
       showToast(err.message);
     }
@@ -535,7 +506,7 @@
 
   async function runBatch() {
     const files = $("batch-files").files;
-    if (!files || !files.length) return showToast("Select one or more files first");
+    if (!files || !files.length) return showToast("Select files first");
     const fd = new FormData();
     for (const f of files) fd.append("files", f);
     fd.append("engine", $("engine-select").value);
@@ -547,7 +518,7 @@
       $("batch-results").innerHTML = (data.rows || [])
         .map(
           (r) => `
-          <div class="history-item" style="margin-top:8px">
+          <div class="list-row" style="margin-top:6px">
             <span><strong>${esc(r.filename)}</strong> (${r.words ?? 0}w)</span>
             <span class="badge ${badgeClass(r.classification)}">${esc(r.classification || r.error || r.status)}</span>
           </div>`
@@ -558,43 +529,57 @@
     }
   }
 
-  /* Settings & History */
-  async function loadLlmConfig(probe = false) {
+  async function loadDrafts() {
     try {
-      const data = await api(`/api/llm/config${probe ? "?probe=1" : ""}`);
-      $("llm-topbar-status").textContent = data.ready
-        ? `Local LLM: ${data.provider}`
-        : "Rules Copyedit Ready";
-      $("llm-url").value = data.base_url || "";
-      $("llm-model").value = data.model || "";
-      let html = `<strong>Active provider:</strong> ${esc(data.provider)} (${data.ready ? "Ready" : esc(data.status)})`;
-      if (data.detected) {
-        html += `<br/><strong>Detected running server:</strong> ${esc(data.detected.label)} at <code>${esc(data.detected.base_url)}</code> · Models: ${esc(data.detected.models.join(", "))}`;
-        if (!$("llm-url").value) {
-          $("llm-url").value = data.detected.base_url;
-          $("llm-model").value = data.detected.default_model;
-        }
-      } else if (probe) {
-        html += "<br/>No running Ollama (11434) or LM Studio (1234) detected on loopback.";
+      const data = await api("/api/drafts");
+      const list = $("drafts-list");
+      const drafts = data.drafts || [];
+      if (!drafts.length) {
+        list.innerHTML = '<div class="muted-hint">No saved drafts yet.</div>';
+        return;
       }
-      $("llm-status-detail").innerHTML = html;
-    } catch (_) {
-      /* ignore */
-    }
+      list.innerHTML = drafts
+        .map(
+          (d) => `
+          <div class="list-row">
+            <span style="cursor:pointer;flex:1" data-open-draft="${esc(d.draft_id)}"><strong>${esc(d.title || "Untitled")}</strong></span>
+            <button class="btn btn-ghost btn-sm" data-del-draft="${esc(d.draft_id)}" type="button">Delete</button>
+          </div>`
+        )
+        .join("");
+      list.querySelectorAll("[data-open-draft]").forEach((el) => {
+        el.addEventListener("click", async () => {
+          const full = await api(`/api/drafts/${encodeURIComponent(el.dataset.openDraft)}`);
+          state.currentDraftId = full.draft_id;
+          $("doc-title").value = full.title || "Untitled draft";
+          $("editor-text").value = full.text || "";
+          updateCounts();
+          switchTab("detect");
+          showToast(`Loaded "${full.title || "Untitled"}"`);
+        });
+      });
+      list.querySelectorAll("[data-del-draft]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await api(`/api/drafts/${encodeURIComponent(btn.dataset.delDraft)}`, { method: "DELETE" });
+          loadDrafts();
+          showToast("Draft deleted");
+        });
+      });
+    } catch (_) {}
   }
 
-  async function saveLlmConfig(clear = false) {
+  async function saveDraft() {
+    const title = $("doc-title").value.trim() || "Untitled draft";
+    const text = $("editor-text").value;
+    if (!text.trim()) return showToast("Nothing to save");
     try {
-      const body = clear
-        ? { base_url: "", model: "" }
-        : { base_url: $("llm-url").value.trim(), model: $("llm-model").value.trim() };
-      await api("/api/llm/config", {
+      const saved = await api("/api/drafts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ draft_id: state.currentDraftId, title, text }),
       });
-      showToast(clear ? "Reset to default provider" : "Local LLM configuration saved");
-      loadLlmConfig(false);
+      state.currentDraftId = saved.draft_id;
+      showToast("Saved locally to SQLite");
     } catch (err) {
       showToast(err.message);
     }
@@ -607,35 +592,71 @@
       $("history-count").textContent = String(items.length);
       const list = $("history-list");
       if (!items.length) {
-        list.innerHTML = '<div class="empty-hint">No scans recorded in this session yet.</div>';
+        list.innerHTML = '<div class="muted-hint">No scans yet in this session.</div>';
         return;
       }
       list.innerHTML = items
         .map(
           (r) => `
-          <div class="history-item">
+          <div class="list-row">
             <div>
               <strong>${esc(r.document || r.document_name || "Document")}</strong>
-              <div style="font-size:12px;color:var(--ink-soft)">${esc(r.model_version || r.model_name)} · ${r.words ?? 0} tokens</div>
+              <div style="font-size:12px;color:var(--ink-3)">${esc(r.model_version || r.model_name)} · ${r.words ?? 0} tokens</div>
             </div>
             <span class="badge ${badgeClass(r.result)}">${esc(r.result)}</span>
           </div>`
         )
         .join("");
-    } catch (_) {
-      /* ignore */
+    } catch (_) {}
+  }
+
+  async function loadLlmConfig(probe = false) {
+    try {
+      const data = await api(`/api/llm/config${probe ? "?probe=1" : ""}`);
+      $("llm-url").value = data.base_url || "";
+      $("llm-model").value = data.model || "";
+      let html = `<strong>Active:</strong> ${esc(data.provider)} (${data.ready ? "Ready" : esc(data.status)})`;
+      if (data.detected) {
+        html += `<br/><strong>Detected:</strong> ${esc(data.detected.label)} at <code>${esc(data.detected.base_url)}</code>`;
+        if (!$("llm-url").value) {
+          $("llm-url").value = data.detected.base_url;
+          $("llm-model").value = data.detected.default_model;
+        }
+      } else if (probe) {
+        html += "<br/>No running Ollama (11434) or LM Studio (1234) found on loopback.";
+      }
+      $("llm-status-detail").innerHTML = html;
+    } catch (_) {}
+  }
+
+  async function saveLlmConfig(clear = false) {
+    try {
+      const body = clear
+        ? { base_url: "", model: "" }
+        : { base_url: $("llm-url").value.trim(), model: $("llm-model").value.trim() };
+      await api("/api/llm/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      showToast(clear ? "Reset local LLM config" : "Saved local LLM config");
+      loadLlmConfig(false);
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
   /* Bind events */
   function bindEvents() {
-    document.querySelectorAll(".nav-item").forEach((btn) =>
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab))
+    document.querySelectorAll(".seg-btn").forEach((b) =>
+      b.addEventListener("click", () => switchTab(b.dataset.tab))
     );
+    $("btn-theme").addEventListener("click", toggleTheme);
     $("engine-select").addEventListener("change", syncModes);
+
     $("editor-text").addEventListener("input", () => {
-      state.lastCoach = null;
       updateCounts();
+      $("view-hl-btn").disabled = true;
     });
     $("editor-text").addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -644,34 +665,47 @@
       }
     });
 
-    $("btn-sample-en").addEventListener("click", () => {
-      $("doc-title").value = "Mixed English Sample";
-      $("editor-text").value = SAMPLE_EN;
-      state.lastCoach = null;
+    $("view-edit-btn").addEventListener("click", () => setEditorView("edit"));
+    $("view-hl-btn").addEventListener("click", () => setEditorView("highlights"));
+
+    $("btn-sample-mixed").addEventListener("click", () => {
+      $("doc-title").value = "Mixed AI + Human Sample";
+      $("editor-text").value = SAMPLE_MIXED;
+      setEditorView("edit");
+      updateCounts();
+      runAnalysis();
+    });
+    $("btn-sample-ai").addEventListener("click", () => {
+      $("doc-title").value = "Pure AI Essay Sample";
+      $("editor-text").value = SAMPLE_AI;
+      setEditorView("edit");
       updateCounts();
       runAnalysis();
     });
     $("btn-sample-zh").addEventListener("click", () => {
-      $("doc-title").value = "中英文混合測試";
+      $("doc-title").value = "中文／廣東話測試";
       $("editor-text").value = SAMPLE_ZH;
-      state.lastCoach = null;
+      setEditorView("edit");
       updateCounts();
       runAnalysis();
     });
     $("btn-clear").addEventListener("click", () => {
       $("editor-text").value = "";
       state.currentDraftId = null;
-      state.lastCoach = null;
+      setEditorView("edit");
+      $("view-hl-btn").disabled = true;
       updateCounts();
       $("verdict-empty").hidden = false;
       $("verdict-body").hidden = true;
-      $("paras-list").innerHTML = '<div class="empty-hint">Run analysis to inspect each paragraph.</div>';
+      $("paras-list").innerHTML = '<div class="muted-hint">Run analysis to inspect paragraphs.</div>';
     });
+
     $("btn-save-draft").addEventListener("click", saveDraft);
     $("btn-analyze").addEventListener("click", runAnalysis);
-    $("btn-to-coach").addEventListener("click", () => {
-      switchTab("coach");
-      runCoach();
+    $("btn-to-humanize").addEventListener("click", () => {
+      const txt = $("editor-text").value.trim();
+      if (!txt) return showToast("Add text first");
+      sendToHumanizer($("editor-text").value);
     });
 
     $("file-upload").addEventListener("change", async (e) => {
@@ -683,11 +717,11 @@
         const data = await api("/api/extract", { method: "POST", body: fd });
         $("doc-title").value = file.name;
         $("editor-text").value = data.text || "";
-        state.lastCoach = null;
+        setEditorView("edit");
         updateCounts();
         showToast(`Imported ${file.name}`);
       } catch (err) {
-        showToast(`Upload failed: ${err.message}`);
+        showToast(err.message);
       }
       e.target.value = "";
     });
@@ -703,7 +737,6 @@
       a.download = `texttrace-${(state.lastReport.report_id || "report").slice(0, 8)}.json`;
       a.click();
     });
-
     $("btn-export-pdf").addEventListener("click", async () => {
       if (!state.lastReport) return;
       try {
@@ -712,37 +745,65 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ report_id: state.lastReport.report_id, full: true }),
         });
-        const blob = await res.blob();
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
+        a.href = URL.createObjectURL(await res.blob());
         a.download = `texttrace-${(state.lastReport.report_id || "report").slice(0, 8)}.pdf`;
         a.click();
       } catch (err) {
-        showToast(`PDF export failed: ${err.message}`);
+        showToast(err.message);
       }
     });
 
-    $("btn-run-coach").addEventListener("click", runCoach);
-    $("btn-apply-all-safe").addEventListener("click", () => {
-      if (!state.lastCoach) return;
-      const ta = $("editor-text");
-      let text = ta.value;
-      let changed = 0;
-      state.undoStack.push(text);
-      for (const p of state.lastCoach.paragraphs || []) {
-        if (p.light_revision && p.light_revision !== p.original && text.includes(p.original)) {
-          text = text.replace(p.original, p.light_revision);
-          changed++;
-        }
-      }
-      if (changed) {
-        ta.value = text;
-        $("btn-undo-edit").disabled = false;
-        updateCounts();
-        showToast(`Applied safe copyedits to ${changed} paragraph(s)`);
-        runCoach();
-      }
+    // Humanizer controls
+    $("hum-mode-group").querySelectorAll(".pill-opt").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.humMode = b.dataset.hmode;
+        $("hum-mode-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+      })
+    );
+    $("hum-imp-group").querySelectorAll(".pill-opt").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.humImp = b.dataset.himp;
+        $("hum-imp-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+      })
+    );
+    $("hum-eng-group").querySelectorAll(".pill-opt").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.humEngine = b.dataset.heng;
+        $("hum-eng-group").querySelectorAll(".pill-opt").forEach((x) => x.classList.toggle("active", x === b));
+        $("hum-llm-inst-wrap").hidden = state.humEngine !== "llm";
+      })
+    );
+
+    $("btn-run-humanize").addEventListener("click", () => {
+      state.humSeed = 1;
+      runHumanize();
     });
+    $("btn-hum-variation").addEventListener("click", () => {
+      state.humSeed += 1;
+      runHumanize();
+    });
+    $("hum-view-clean").addEventListener("click", () => setHumOutputView("clean"));
+    $("hum-view-diff").addEventListener("click", () => setHumOutputView("diff"));
+    $("btn-hum-copy").addEventListener("click", async () => {
+      const txt = $("hum-output").value;
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt);
+      showToast("Copied humanized text");
+    });
+    $("btn-hum-apply").addEventListener("click", () => {
+      const txt = $("hum-output").value;
+      if (!txt) return;
+      $("editor-text").value = txt;
+      setEditorView("edit");
+      updateCounts();
+      switchTab("detect");
+      runAnalysis();
+      showToast("Loaded humanized text into Detect");
+    });
+
+    // Coach & Tools
+    $("btn-run-coach").addEventListener("click", runCoach);
     $("btn-undo-edit").addEventListener("click", () => {
       if (!state.undoStack.length) return;
       $("editor-text").value = state.undoStack.pop();
@@ -750,8 +811,6 @@
       updateCounts();
       showToast("Undid last edit");
     });
-    $("btn-preview-rewrite").addEventListener("click", previewRewrite);
-
     $("btn-run-sim").addEventListener("click", runSimilarity);
     $("btn-run-batch").addEventListener("click", runBatch);
     $("btn-batch-csv").addEventListener("click", () => {
@@ -762,21 +821,20 @@
       a.click();
     });
 
+    // Settings
     $("btn-probe-llm").addEventListener("click", () => loadLlmConfig(true));
     $("btn-save-llm").addEventListener("click", () => saveLlmConfig(false));
     $("btn-clear-llm").addEventListener("click", () => saveLlmConfig(true));
     $("btn-clear-history").addEventListener("click", async () => {
       await api("/api/reports/clear", { method: "POST" });
       loadHistory();
-      showToast("Session history cleared");
+      showToast("Cleared session history");
     });
   }
 
-  /* Init */
+  initTheme();
   bindEvents();
   updateCounts();
   loadEngines();
-  loadDrafts();
   loadHistory();
-  loadLlmConfig(false);
 })();

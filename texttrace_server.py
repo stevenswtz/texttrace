@@ -38,7 +38,7 @@ from writing_coach import (
     resolve_local_provider,
 )
 from writing_report import create_report, export_pdf
-from tt_next import spans, rewrite, explain, workspace_store
+from tt_next import spans, rewrite, explain, workspace_store, humanizer
 from tt_next import blind_review
 
 ROOT = Path(__file__).resolve().parent
@@ -621,6 +621,65 @@ def _handle_paragraphs(req):
     return _json_response(result)
 
 
+def _handle_humanize(req: Request) -> Response:
+    data = req.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _json_response({"error": "Expected a JSON object."}, status=400)
+    text = str(data.get("text") or "")
+    if not text.strip():
+        return _json_response({"error": "Enter non-empty text to humanize."}, status=400)
+    if len(text) > MAX_CHARS or "\x00" in text:
+        return _json_response({"error": f"Enter plain text of at most {MAX_CHARS:,} characters."}, status=400)
+
+    mode = str(data.get("mode") or "deep")
+    imperfections = str(data.get("imperfections") or "subtle")
+    locked = [str(s).strip() for s in (data.get("locked_terms") or []) if str(s).strip()][:20]
+    seed = int(data.get("seed") or 1)
+    use_llm = bool(data.get("use_llm", False))
+    custom_instruction = str(data.get("instructions") or "")
+    rescan = bool(data.get("rescan", True))
+    engine = str(data.get("engine") or ("v7_multiview" if v7_detector.v7_available() else "v2_cpu"))
+    detect_mode = str(data.get("detect_mode") or ("strict" if engine in ("v7_multiview", "v8_neural_hybrid") else "balanced"))
+
+    provider = None
+    if use_llm:
+        cand = _active_local_provider()
+        unavailable = cand.availability()
+        if unavailable:
+            return _json_response({"error": f"Local LLM unavailable: {unavailable}", "code": "unavailable"}, status=503)
+        provider = cand
+
+    try:
+        out = humanizer.humanize_text(
+            text,
+            mode=mode,
+            imperfections=imperfections,
+            locked=locked,
+            seed=seed,
+            provider=provider,
+            custom_instruction=custom_instruction,
+        )
+    except (CoachError, ValueError) as exc:
+        return _json_response({"error": str(exc)}, status=422)
+
+    if rescan:
+        try:
+            before_rep = run_engine_inference(text, "Before Humanize", engine=engine, mode=detect_mode, remember=False)
+            after_rep = run_engine_inference(out["humanized"], "After Humanize", engine=engine, mode=detect_mode, remember=False)
+            out["rescan"] = {
+                "engine": engine,
+                "mode": detect_mode,
+                "before_result": before_rep.get("result"),
+                "before_score": before_rep.get("model_risk_score"),
+                "after_result": after_rep.get("result"),
+                "after_score": after_rep.get("model_risk_score"),
+            }
+        except (ValueError, OSError, RuntimeError):
+            out["rescan"] = None
+
+    return _json_response(out)
+
+
 def _handle_drafts(req: Request, draft_id: str | None = None) -> Response:
     store = workspace_store.WorkspaceStore()
     if req.method == "GET" and draft_id is None:
@@ -809,6 +868,8 @@ def create_wsgi_app(*, research_enabled=True):
                 return _handle_drafts(req, draft_id=draft_id)
         if path == "/api/rewrite/preview" and req.method == "POST":
             return _handle_rewrite(req)
+        if path == "/api/humanize" and req.method == "POST":
+            return _handle_humanize(req)
         if path == "/api/coach" and req.method == "POST":
             return _handle_coach(req)
         if path == "/api/llm/config" and req.method in ("GET", "POST"):
