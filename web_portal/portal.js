@@ -51,12 +51,25 @@
   }
 
   let toastTimer = null;
-  function showToast(msg) {
+  let toastActionHandler = null;
+  function showToast(msg, actionLabel = null, onAction = null) {
     const el = $("toast");
-    el.textContent = msg;
+    const msgEl = $("toast-msg");
+    const actEl = $("toast-action");
+    if (msgEl) msgEl.textContent = msg;
+    else el.textContent = msg;
+    toastActionHandler = onAction;
+    if (actEl) {
+      if (actionLabel && typeof onAction === "function") {
+        actEl.textContent = actionLabel;
+        actEl.hidden = false;
+      } else {
+        actEl.hidden = true;
+      }
+    }
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 2800);
+    toastTimer = setTimeout(() => { el.hidden = true; }, actionLabel ? 5500 : 2800);
   }
 
   async function api(path, opts = {}) {
@@ -98,6 +111,18 @@
   function closeMenus() {
     $("samples-popover").hidden = true;
     $("export-popover").hidden = true;
+    if ($("engine-popover")) $("engine-popover").hidden = true;
+    if ($("hum-engine-popover")) $("hum-engine-popover").hidden = true;
+  }
+
+  function hideSelectionBar() {
+    if ($("selection-bar")) $("selection-bar").hidden = true;
+    state._selectedText = "";
+  }
+
+  function closeCommandPalette() {
+    if ($("cmd-backdrop")) $("cmd-backdrop").hidden = true;
+    if ($("cmd-palette")) $("cmd-palette").hidden = true;
   }
 
   function closeInlinePopover() {
@@ -111,6 +136,8 @@
   function openModal(id) {
     closeMenus();
     closeInlinePopover();
+    closeCommandPalette();
+    hideSelectionBar();
     document.querySelectorAll(".modal").forEach((m) => (m.hidden = true));
     $("modal-backdrop").hidden = false;
     $(id).hidden = false;
@@ -168,6 +195,57 @@
   }
 
   /* Engines */
+  function shortEngineName(eng) {
+    if (!eng) return "Local Model";
+    const name = eng.name || eng.id || "Local";
+    return name.replace(/\s*\([^)]*\)/g, "").trim();
+  }
+
+  function syncEngineQuickUI() {
+    const curId = $("engine-select").value || state.defaultEngine;
+    const cur = state.engines.find((e) => e.id === curId) || state.engines[0];
+    if ($("engine-quick-label")) {
+      $("engine-quick-label").textContent = shortEngineName(cur);
+    }
+    const pop = $("engine-popover");
+    if (pop && state.engines.length) {
+      pop.innerHTML = state.engines
+        .map((e) => {
+          const active = e.id === curId;
+          return `
+            <button class="menu-item" data-pick-engine="${esc(e.id)}" type="button">
+              <div class="menu-item-top">
+                <strong>${esc(shortEngineName(e))}</strong>
+                ${active ? '<span class="menu-check">✓</span>' : ""}
+              </div>
+              <span>${esc(e.description || e.name || "")}</span>
+            </button>`;
+        })
+        .join("");
+      pop.querySelectorAll("[data-pick-engine]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("engine-select").value = btn.dataset.pickEngine;
+          syncModes();
+          syncEngineQuickUI();
+          closeMenus();
+          showToast(`Switched detector to ${$("engine-quick-label").textContent}`);
+        });
+      });
+    }
+  }
+
+  function syncHumEngineUI(eng) {
+    state.humEngine = eng;
+    $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) =>
+      x.classList.toggle("active", x.dataset.heng === eng)
+    );
+    $("hum-llm-inst-wrap").hidden = eng === "cpu";
+    const labels = { llm: "Local MLX", cloud: "Cloud API", cpu: "Instant CPU" };
+    if ($("hum-engine-quick-label")) {
+      $("hum-engine-quick-label").textContent = labels[eng] || "Local MLX";
+    }
+  }
+
   async function loadEngines() {
     try {
       const cat = await api("/api/engines");
@@ -178,14 +256,9 @@
         .join("");
       if (state.defaultEngine) $("engine-select").value = state.defaultEngine;
       syncModes();
+      syncEngineQuickUI();
       // Auto-select Neural AI (MLX) in Rewrite Studio when Apple Silicon MLX is available
-      if (cat.mlx_available) {
-        state.humEngine = "llm";
-        $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) =>
-          x.classList.toggle("active", x.dataset.heng === "llm")
-        );
-        $("hum-llm-inst-wrap").hidden = false;
-      }
+      syncHumEngineUI(cat.mlx_available ? "llm" : "cpu");
     } catch (err) {
       showToast(err.message);
     }
@@ -233,7 +306,15 @@
 
     const btn = $("btn-analyze");
     btn.disabled = true;
-    btn.textContent = "Checking…";
+    const btnSpan = btn.querySelector("span");
+    if (btnSpan) btnSpan.textContent = "Checking…";
+    else btn.textContent = "Checking…";
+
+    if ($("score-loading")) {
+      $("score-empty").hidden = true;
+      $("score-result").hidden = true;
+      $("score-loading").hidden = false;
+    }
 
     try {
       const [report, paras] = await Promise.all([
@@ -250,6 +331,7 @@
       ]);
       state.lastReport = report;
       state.lastParagraphs = paras;
+      if ($("score-loading")) $("score-loading").hidden = true;
       renderScoreRing(report, paras);
       renderInspectCanvas(paras, text);
       renderPassagesRail(paras);
@@ -258,10 +340,14 @@
       setCanvasMode("inspect");
       loadHistory();
     } catch (err) {
+      if ($("score-loading")) $("score-loading").hidden = true;
+      if (state.lastReport) $("score-result").hidden = false;
+      else $("score-empty").hidden = false;
       showToast(err.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = "Check Text";
+      if (btnSpan) btnSpan.textContent = "Check Text";
+      else btn.textContent = "Check Text";
     }
   }
 
@@ -361,6 +447,9 @@
     const top = pa.top_ai_sentences || [];
     const list = $("passages-list");
     $("passages-count").textContent = String(top.length);
+    if ($("btn-fix-all-flagged")) {
+      $("btn-fix-all-flagged").hidden = top.length === 0;
+    }
     if (!top.length) {
       list.innerHTML = '<p class="empty-note">No strongly AI-like sentences flagged. Click any sentence on the left to inspect or polish it.</p>';
       return;
@@ -420,6 +509,11 @@
     const pop = $("inline-popover");
     pop.hidden = false;
 
+    const flat = state._flatSents || [];
+    const curIdx = flat.findIndex((x) => x.start_utf16 === sent.start_utf16);
+    if ($("pop-prev-btn")) $("pop-prev-btn").disabled = curIdx <= 0;
+    if ($("pop-next-btn")) $("pop-next-btn").disabled = curIdx < 0 || curIdx >= flat.length - 1;
+
     const rect = anchorEl.getBoundingClientRect();
     const popW = Math.min(440, window.innerWidth - 32);
     const left = Math.min(window.innerWidth - popW - 16, Math.max(16, rect.left + 12));
@@ -431,11 +525,26 @@
     pop.style.top = `${top}px`;
   }
 
+  function stepSentencePopover(delta) {
+    const s = state.activeSentence;
+    const flat = state._flatSents || [];
+    if (!s || !flat.length) return;
+    const curIdx = flat.findIndex((x) => x.start_utf16 === s.start_utf16);
+    const nextIdx = curIdx + delta;
+    if (nextIdx < 0 || nextIdx >= flat.length) return;
+    const target = $("inspect-canvas").querySelector(`[data-sidx="${nextIdx}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => openSentencePopover(flat[nextIdx], target), 140);
+    }
+  }
+
   async function runInlineRewrite() {
     const s = state.activeSentence;
     if (!s) return;
     const fullText = $("editor-text").value;
     const snippet = fullText.slice(s.start_utf16, s.end_utf16);
+    const locked = $("hum-locked").value.split(",").map((x) => x.trim()).filter(Boolean);
 
     const btn = $("pop-rewrite-btn");
     btn.disabled = true;
@@ -448,6 +557,9 @@
           text: snippet,
           mode: state.humMode,
           imperfections: state.humImp,
+          locked_terms: locked,
+          use_llm: state.humEngine === "llm",
+          use_cloud: state.humEngine === "cloud",
           seed: state.popSeed,
           rescan: false,
         }),
@@ -481,12 +593,178 @@
   function acceptInlineRewrite() {
     const s = state.activeSentence;
     if (!s || !state.popRewrite) return;
-    const fullText = $("editor-text").value;
-    $("editor-text").value = fullText.slice(0, s.start_utf16) + state.popRewrite + fullText.slice(s.end_utf16);
+    const prevText = $("editor-text").value;
+    $("editor-text").value = prevText.slice(0, s.start_utf16) + state.popRewrite + prevText.slice(s.end_utf16);
     updateCounts();
     closeInlinePopover();
-    showToast("Replaced sentence · Re-checking…");
+    showToast("Replaced sentence · Re-checking…", "Undo", () => {
+      $("editor-text").value = prevText;
+      updateCounts();
+      runCheck();
+    });
     runCheck();
+  }
+
+  async function fixAllFlagged() {
+    const pa = state.lastParagraphs;
+    const flagged = (pa && pa.top_ai_sentences) || [];
+    if (!flagged.length) return showToast("No flagged sentences to fix");
+    const btn = $("btn-fix-all-flagged");
+    btn.disabled = true;
+    const prevText = $("editor-text").value;
+    const locked = $("hum-locked").value.split(",").map((x) => x.trim()).filter(Boolean);
+    showToast(`Rewriting ${flagged.length} flagged sentence(s)…`);
+    try {
+      // Rewrite in descending offset order so earlier UTF-16 offsets stay valid
+      const ordered = [...flagged].sort((a, b) => b.start_utf16 - a.start_utf16);
+      let updated = prevText;
+      for (const s of ordered) {
+        const snippet = updated.slice(s.start_utf16, s.end_utf16);
+        if (!snippet.trim()) continue;
+        const res = await api("/api/humanize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: snippet,
+            mode: state.humMode,
+            imperfections: state.humImp,
+            locked_terms: locked,
+            use_llm: state.humEngine === "llm",
+            use_cloud: state.humEngine === "cloud",
+            seed: 1,
+            rescan: false,
+          }),
+        });
+        if (res.humanized) {
+          updated = updated.slice(0, s.start_utf16) + res.humanized + updated.slice(s.end_utf16);
+        }
+      }
+      $("editor-text").value = updated;
+      updateCounts();
+      showToast(`Rewrote ${ordered.length} flagged sentences`, "Undo", () => {
+        $("editor-text").value = prevText;
+        updateCounts();
+        runCheck();
+      });
+      runCheck();
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function importFileObject(file) {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const data = await api("/api/extract", { method: "POST", body: fd });
+      $("doc-title").value = file.name;
+      $("editor-text").value = data.text || "";
+      setCanvasMode("edit");
+      updateCounts();
+      switchTab("check");
+      showToast(`Imported ${file.name}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  /* ============================================================
+     COMMAND PALETTE (⌘K) & FLOATING SELECTION BAR
+     ============================================================ */
+  let cmdActiveIdx = 0;
+  let cmdFiltered = [];
+
+  function buildCommands() {
+    const cmds = [
+      { title: "Check Document", sub: "Run AI detection & highlight sentences", kbd: "⌘↵", run: () => { switchTab("check"); runCheck(); } },
+      { title: "Rewrite All in Studio", sub: "Open Rewrite Studio and humanize full text", kbd: "⌘J", run: () => $("btn-check-to-rewrite").click() },
+      { title: "Fix All Flagged Sentences", sub: "Rewrite only high-AI sentences in place", run: () => fixAllFlagged() },
+      { title: "Save Draft", sub: "Store current document locally", kbd: "⌘S", run: () => saveDraft() },
+      { title: "Open Drafts & History", sub: "View saved drafts and recent checks", run: () => openDrawer() },
+      { title: "Open Settings & API Keys", sub: "Configure detection model, Local MLX, or Cloud API", run: () => { openModal("modal-settings"); loadLlmConfig(false); loadCloudConfig(); } },
+      { title: "Open Similarity & Batch Tools", sub: "Compare against a reference or scan multiple files", run: () => openModal("modal-tools") },
+      { title: "Export Highlighted Report", sub: "Open printable GPTZero-style report", run: () => openPrintableReport() },
+      { title: "Toggle Light / Dark Mode", sub: "Switch interface appearance", kbd: "⌘⇧D", run: () => toggleTheme() },
+      { title: "Load Sample: Mixed English", sub: "AI paragraph + Human paragraph", run: () => document.querySelector('[data-sample="mixed"]').click() },
+      { title: "Load Sample: 中文 / 廣東話", sub: "Traditional Chinese AI + Cantonese human", run: () => document.querySelector('[data-sample="zh"]').click() },
+      { title: "Keyboard Shortcuts", sub: "View all keyboard shortcuts", kbd: "?", run: () => openModal("modal-shortcuts") },
+    ];
+    for (const eng of state.engines) {
+      cmds.push({
+        title: `Switch Model: ${shortEngineName(eng)}`,
+        sub: eng.description || eng.name || "",
+        run: () => {
+          $("engine-select").value = eng.id;
+          syncModes();
+          syncEngineQuickUI();
+          showToast(`Switched detector to ${shortEngineName(eng)}`);
+        },
+      });
+    }
+    return cmds;
+  }
+
+  function renderCommandList(query = "") {
+    const q = query.trim().toLowerCase();
+    const all = buildCommands();
+    cmdFiltered = q
+      ? all.filter((c) => c.title.toLowerCase().includes(q) || (c.sub || "").toLowerCase().includes(q))
+      : all;
+    cmdActiveIdx = 0;
+    const list = $("cmd-list");
+    if (!cmdFiltered.length) {
+      list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--ink-2)">No matching commands</div>';
+      return;
+    }
+    list.innerHTML = cmdFiltered
+      .map(
+        (c, i) => `
+        <button class="cmd-item${i === 0 ? " active" : ""}" data-cmd-idx="${i}" type="button" role="option">
+          <div class="cmd-item-left">
+            <span class="cmd-item-title">${esc(c.title)}</span>
+            <span class="cmd-item-sub">${esc(c.sub || "")}</span>
+          </div>
+          ${c.kbd ? `<kbd class="kbd-hint">${esc(c.kbd)}</kbd>` : ""}
+        </button>`
+      )
+      .join("");
+    list.querySelectorAll("[data-cmd-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => executeCommand(Number(btn.dataset.cmdIdx)));
+    });
+  }
+
+  function executeCommand(idx) {
+    const item = cmdFiltered[idx];
+    closeCommandPalette();
+    if (item && typeof item.run === "function") item.run();
+  }
+
+  function openCommandPalette() {
+    closeMenus();
+    closeInlinePopover();
+    closeAllModals();
+    closeDrawer();
+    hideSelectionBar();
+    $("cmd-backdrop").hidden = false;
+    $("cmd-palette").hidden = false;
+    $("cmd-input").value = "";
+    renderCommandList("");
+    setTimeout(() => $("cmd-input").focus(), 20);
+  }
+
+  function showSelectionBarAt(x, y, text) {
+    const bar = $("selection-bar");
+    if (!bar || !text || text.trim().length < 2) return hideSelectionBar();
+    state._selectedText = text.trim();
+    bar.hidden = false;
+    const w = bar.offsetWidth || 300;
+    const left = Math.min(window.innerWidth - w - 16, Math.max(16, x - w / 2));
+    const top = Math.max(72, y - 52);
+    bar.style.left = `${left}px`;
+    bar.style.top = `${top}px`;
   }
 
   function openPrintableReport() {
@@ -890,6 +1168,46 @@
     $("modal-backdrop").addEventListener("click", closeAllModals);
     document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", closeAllModals));
 
+    // Toast Undo / Action button
+    if ($("toast-action")) {
+      $("toast-action").addEventListener("click", () => {
+        $("toast").hidden = true;
+        if (typeof toastActionHandler === "function") {
+          const fn = toastActionHandler;
+          toastActionHandler = null;
+          fn();
+        }
+      });
+    }
+
+    // Command Palette (⌘K)
+    if ($("btn-open-cmd")) $("btn-open-cmd").addEventListener("click", openCommandPalette);
+    if ($("cmd-backdrop")) $("cmd-backdrop").addEventListener("click", closeCommandPalette);
+    if ($("cmd-input")) {
+      $("cmd-input").addEventListener("input", (e) => renderCommandList(e.target.value));
+      $("cmd-input").addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (!cmdFiltered.length) return;
+          cmdActiveIdx = (cmdActiveIdx + 1) % cmdFiltered.length;
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (!cmdFiltered.length) return;
+          cmdActiveIdx = (cmdActiveIdx - 1 + cmdFiltered.length) % cmdFiltered.length;
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          executeCommand(cmdActiveIdx);
+          return;
+        } else {
+          return;
+        }
+        $("cmd-list").querySelectorAll(".cmd-item").forEach((el, idx) => {
+          el.classList.toggle("active", idx === cmdActiveIdx);
+          if (idx === cmdActiveIdx) el.scrollIntoView({ block: "nearest" });
+        });
+      });
+    }
+
     // Popover menus
     $("btn-samples-menu").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -905,19 +1223,183 @@
       closeMenus();
       pop.hidden = !willOpen;
     });
+    if ($("btn-engine-quick")) {
+      $("btn-engine-quick").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const pop = $("engine-popover");
+        const willOpen = pop.hidden;
+        closeMenus();
+        pop.hidden = !willOpen;
+      });
+    }
+    if ($("btn-hum-engine-quick")) {
+      $("btn-hum-engine-quick").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const pop = $("hum-engine-popover");
+        const willOpen = pop.hidden;
+        closeMenus();
+        pop.hidden = !willOpen;
+      });
+    }
+    document.querySelectorAll("[data-quick-heng]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        syncHumEngineUI(btn.dataset.quickHeng);
+        closeMenus();
+        showToast(`Rewrite engine: ${$("hum-engine-quick-label").textContent}`);
+      })
+    );
+
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".popover-anchor")) closeMenus();
       if (!e.target.closest("#inline-popover") && !e.target.closest(".hl-sent") && !e.target.closest(".passage-card")) {
         closeInlinePopover();
       }
+      if (!e.target.closest("#selection-bar") && !e.target.closest("#editor-text") && !e.target.closest("#inspect-canvas")) {
+        hideSelectionBar();
+      }
     });
     document.addEventListener("keydown", (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if ($("cmd-palette") && !$("cmd-palette").hidden) closeCommandPalette();
+        else openCommandPalette();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveDraft();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        const isCheck = $("view-check").classList.contains("active");
+        switchTab(isCheck ? "rewrite" : "check");
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        toggleTheme();
+        return;
+      }
+      if (e.key === "?" && !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement && document.activeElement.tagName) || "")) {
+        e.preventDefault();
+        openModal("modal-shortcuts");
+        return;
+      }
       if (e.key === "Escape") {
         closeMenus();
         closeInlinePopover();
+        closeCommandPalette();
+        hideSelectionBar();
         closeDrawer();
         closeAllModals();
       }
+    });
+
+    // Empty-state quick actions
+    if ($("btn-empty-paste")) {
+      $("btn-empty-paste").addEventListener("click", async () => {
+        try {
+          const clip = await navigator.clipboard.readText();
+          if (!clip.trim()) return showToast("Clipboard is empty");
+          $("editor-text").value = clip;
+          setCanvasMode("edit");
+          updateCounts();
+          runCheck();
+        } catch (_) {
+          $("editor-text").focus();
+          showToast("Press ⌘V to paste into the editor");
+        }
+      });
+    }
+    if ($("btn-empty-sample")) {
+      $("btn-empty-sample").addEventListener("click", () => {
+        const btn = document.querySelector('[data-sample="mixed"]');
+        if (btn) btn.click();
+      });
+    }
+
+    // Floating Selection Quick-Action Bar
+    $("editor-text").addEventListener("mouseup", (e) => {
+      const el = $("editor-text");
+      const sel = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+      if (sel.length >= 2) showSelectionBarAt(e.clientX, e.clientY, sel);
+      else hideSelectionBar();
+    });
+    $("inspect-canvas").addEventListener("mouseup", (e) => {
+      const sel = (window.getSelection && window.getSelection().toString() || "").trim();
+      if (sel.length >= 2) showSelectionBarAt(e.clientX, e.clientY, sel);
+      else hideSelectionBar();
+    });
+    if ($("sel-btn-check")) {
+      $("sel-btn-check").addEventListener("click", async () => {
+        const text = state._selectedText;
+        hideSelectionBar();
+        if (!text) return;
+        showToast("Checking selection…");
+        try {
+          const engine = $("engine-select").value || state.defaultEngine || "v7_multiview";
+          const mode = $("mode-select").value || "strict";
+          const res = await api("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, document_name: "Selection", engine, mode }),
+          });
+          const pct = typeof res.model_risk_score === "number" ? `${Math.round(res.model_risk_score * 100)}%` : "—";
+          showToast(`Selection: ${friendlyVerdict(res.result)} (${pct})`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+    if ($("sel-btn-rewrite")) {
+      $("sel-btn-rewrite").addEventListener("click", () => {
+        const text = state._selectedText;
+        hideSelectionBar();
+        if (!text) return;
+        $("hum-input").value = text;
+        state.humSeed = 1;
+        switchTab("rewrite");
+        runHumanize();
+      });
+    }
+    if ($("sel-btn-lock")) {
+      $("sel-btn-lock").addEventListener("click", () => {
+        const term = state._selectedText;
+        hideSelectionBar();
+        if (!term) return;
+        const cur = $("hum-locked").value.split(",").map((x) => x.trim()).filter(Boolean);
+        if (!cur.includes(term)) cur.push(term);
+        $("hum-locked").value = cur.join(", ");
+        showToast(`Locked "${term.slice(0, 32)}" — won't be changed during rewrite`);
+      });
+    }
+
+    // Drag & Drop File Overlay anywhere on window
+    let dragDepth = 0;
+    window.addEventListener("dragenter", (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+        e.preventDefault();
+        dragDepth += 1;
+        $("drop-overlay").hidden = false;
+      }
+    });
+    window.addEventListener("dragover", (e) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+        e.preventDefault();
+      }
+    });
+    window.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) $("drop-overlay").hidden = true;
+    });
+    window.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      $("drop-overlay").hidden = true;
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) importFileObject(file);
     });
 
     // Samples
@@ -968,31 +1450,23 @@
       runHumanize();
     });
 
-    // Inline popover actions
+    // Inline popover actions & Fix All Flagged
     $("pop-close").addEventListener("click", closeInlinePopover);
+    if ($("pop-prev-btn")) $("pop-prev-btn").addEventListener("click", () => stepSentencePopover(-1));
+    if ($("pop-next-btn")) $("pop-next-btn").addEventListener("click", () => stepSentencePopover(1));
     $("pop-rewrite-btn").addEventListener("click", runInlineRewrite);
     $("pop-retry-btn").addEventListener("click", () => {
       state.popSeed += 1;
       runInlineRewrite();
     });
     $("pop-accept-btn").addEventListener("click", acceptInlineRewrite);
+    if ($("btn-fix-all-flagged")) $("btn-fix-all-flagged").addEventListener("click", fixAllFlagged);
 
     // File upload & export
     $("file-upload").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      try {
-        const data = await api("/api/extract", { method: "POST", body: fd });
-        $("doc-title").value = file.name;
-        $("editor-text").value = data.text || "";
-        setCanvasMode("edit");
-        updateCounts();
-        showToast(`Loaded ${file.name}`);
-      } catch (err) {
-        showToast(err.message);
-      }
+      await importFileObject(file);
       e.target.value = "";
     });
 
@@ -1038,11 +1512,7 @@
       })
     );
     $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((b) =>
-      b.addEventListener("click", () => {
-        state.humEngine = b.dataset.heng;
-        $("hum-eng-group").querySelectorAll(".pill-seg-btn").forEach((x) => x.classList.toggle("active", x === b));
-        $("hum-llm-inst-wrap").hidden = state.humEngine === "cpu";
-      })
+      b.addEventListener("click", () => syncHumEngineUI(b.dataset.heng))
     );
     $("btn-run-humanize").addEventListener("click", () => {
       state.humSeed = 1;
@@ -1089,7 +1559,10 @@
     });
 
     // Settings & History
-    $("engine-select").addEventListener("change", syncModes);
+    $("engine-select").addEventListener("change", () => {
+      syncModes();
+      syncEngineQuickUI();
+    });
     $("cloud-provider").addEventListener("change", () => {
       const p = state._cloudPresets && state._cloudPresets[$("cloud-provider").value];
       if (p) $("cloud-model").value = p.model;

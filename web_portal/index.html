@@ -38,8 +38,13 @@
         </button>
       </nav>
 
-      <!-- Clean Icon Actions (Drawers & Modals) -->
+      <!-- Clean Icon Actions (Command Palette, Drawers & Modals) -->
       <div class="topbar-right">
+        <button id="btn-open-cmd" class="cmd-trigger" type="button" title="Command Palette (⌘K)" aria-label="Open Command Palette">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span>Quick Actions</span>
+          <kbd class="kbd-hint">⌘K</kbd>
+        </button>
         <button id="btn-open-drawer" class="icon-pill" type="button" title="Drafts &amp; History">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
           <span>History</span>
@@ -52,7 +57,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
         <button id="btn-theme" class="icon-only" type="button" title="Switch Light / Dark" aria-label="Toggle theme">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg id="theme-icon-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
       </div>
     </header>
@@ -117,10 +122,22 @@
               <span id="count-words">0 words</span>
               <span class="sep">·</span>
               <span id="count-paras">0 paragraphs</span>
+              <span class="sep">·</span>
+              <div class="popover-anchor">
+                <button id="btn-engine-quick" class="engine-chip" type="button" title="Switch detection engine">
+                  <span class="engine-dot"></span>
+                  <span id="engine-quick-label">Loading model…</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div id="engine-popover" class="menu-popover menu-up" hidden></div>
+              </div>
             </div>
             <div class="footer-actions">
               <button id="btn-check-to-rewrite" class="btn btn-secondary" type="button">Rewrite All</button>
-              <button id="btn-analyze" class="btn btn-primary" type="button">Check Text</button>
+              <button id="btn-analyze" class="btn btn-primary" type="button">
+                <span>Check Text</span>
+                <kbd class="kbd-btn">⌘↵</kbd>
+              </button>
             </div>
           </div>
         </section>
@@ -134,7 +151,26 @@
                 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/></svg>
               </div>
               <h2>Ready to check</h2>
-              <p>Paste English or Chinese text and click <strong>Check Text</strong>. Runs 100% locally on your Mac.</p>
+              <p>Paste English or Chinese text, or drop a file anywhere. Runs 100% locally on your Mac.</p>
+              <div class="empty-quick-actions">
+                <button id="btn-empty-paste" class="btn btn-secondary btn-sm" type="button">Paste Clipboard</button>
+                <button id="btn-empty-sample" class="btn btn-secondary btn-sm" type="button">Try Sample</button>
+              </div>
+            </div>
+
+            <div id="score-loading" class="score-skeleton" hidden>
+              <div class="skel-row">
+                <div class="skel-circle"></div>
+                <div class="skel-lines">
+                  <div class="skel-line skel-w-70"></div>
+                  <div class="skel-line skel-w-95"></div>
+                </div>
+              </div>
+              <div class="skel-bar"></div>
+              <div class="skel-grid">
+                <div class="skel-box"></div>
+                <div class="skel-box"></div>
+              </div>
             </div>
 
             <div id="score-result" hidden>
@@ -208,8 +244,14 @@
           <!-- Top Flagged Sentences (GPTZero-style) -->
           <section class="panel-card passages-card">
             <div class="card-header">
-              <h3>Top AI-Like Sentences</h3>
-              <span id="passages-count" class="pill-muted">0</span>
+              <div class="card-header-left">
+                <h3>Top AI-Like Sentences</h3>
+                <span id="passages-count" class="pill-muted">0</span>
+              </div>
+              <button id="btn-fix-all-flagged" class="btn-subtle btn-fix-all" type="button" hidden>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/></svg>
+                <span>Fix all</span>
+              </button>
             </div>
             <div id="passages-list" class="passages-list">
               <p class="empty-note">Click any highlighted sentence on the left to see its AI % and rewrite it in place.</p>
@@ -244,10 +286,32 @@
           </div>
 
           <div class="ctrl-block">
-            <span class="ctrl-title">Options</span>
-            <button id="btn-open-rewrite-opts" class="btn btn-secondary" type="button">
-              Protected Words &amp; LLM
-            </button>
+            <span class="ctrl-title">Engine &amp; Rules</span>
+            <div class="ctrl-row">
+              <div class="popover-anchor">
+                <button id="btn-hum-engine-quick" class="btn btn-secondary" type="button">
+                  <span id="hum-engine-quick-label">Local MLX</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div id="hum-engine-popover" class="menu-popover" hidden>
+                  <button class="menu-item" data-quick-heng="llm" type="button">
+                    <strong>Local MLX (Open LoRA)</strong>
+                    <span>Private on-device neural rewrite</span>
+                  </button>
+                  <button class="menu-item" data-quick-heng="cloud" type="button">
+                    <strong>Cloud API (BYOK)</strong>
+                    <span>Gemini / Claude / OpenAI via Settings</span>
+                  </button>
+                  <button class="menu-item" data-quick-heng="cpu" type="button">
+                    <strong>Instant CPU</strong>
+                    <span>Zero-latency rule-based rewrite</span>
+                  </button>
+                </div>
+              </div>
+              <button id="btn-open-rewrite-opts" class="btn btn-secondary" type="button">
+                Options
+              </button>
+            </div>
           </div>
         </div>
 
@@ -299,7 +363,15 @@
         <span id="pop-tag" class="status-tag">—</span>
         <span id="pop-meta" class="floating-meta"></span>
       </div>
-      <button id="pop-close" class="icon-close" type="button" aria-label="Close">×</button>
+      <div class="floating-head-right">
+        <button id="pop-prev-btn" class="icon-mini" type="button" title="Previous flagged sentence" aria-label="Previous sentence">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button id="pop-next-btn" class="icon-mini" type="button" title="Next flagged sentence" aria-label="Next sentence">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <button id="pop-close" class="icon-close" type="button" aria-label="Close">×</button>
+      </div>
     </div>
     <p id="pop-reason" class="floating-reason"></p>
     <div id="pop-preview-area" class="pop-preview-area" hidden>
@@ -307,10 +379,56 @@
       <div id="pop-diff" class="pop-diff"></div>
     </div>
     <div class="floating-actions">
-      <button id="pop-rewrite-btn" class="btn btn-primary btn-sm" type="button">Rewrite this passage</button>
+      <button id="pop-rewrite-btn" class="btn btn-primary btn-sm" type="button">Rewrite this sentence</button>
       <button id="pop-retry-btn" class="btn btn-secondary btn-sm" type="button" hidden>Another version</button>
       <button id="pop-accept-btn" class="btn btn-primary btn-sm" type="button" hidden>Replace in text</button>
     </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- FLOATING SELECTION QUICK-ACTION BAR (Notion-style)        -->
+  <!-- ========================================================= -->
+  <div id="selection-bar" class="selection-bar" role="toolbar" aria-label="Selection actions" hidden>
+    <button id="sel-btn-check" class="sel-action" type="button">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <span>Check selection</span>
+    </button>
+    <span class="sel-sep" aria-hidden="true"></span>
+    <button id="sel-btn-rewrite" class="sel-action" type="button">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/></svg>
+      <span>Rewrite</span>
+    </button>
+    <span class="sel-sep" aria-hidden="true"></span>
+    <button id="sel-btn-lock" class="sel-action" type="button">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span>Lock term</span>
+    </button>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- DRAG & DROP FILE OVERLAY                                  -->
+  <!-- ========================================================= -->
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-card">
+      <div class="drop-icon">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </div>
+      <h2>Drop file to import</h2>
+      <p>Supports .txt, .md, .docx, and .pdf — processed 100% locally</p>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- COMMAND PALETTE (⌘K Spotlight Modal)                      -->
+  <!-- ========================================================= -->
+  <div id="cmd-backdrop" class="backdrop" hidden></div>
+  <div id="cmd-palette" class="cmd-modal" role="dialog" aria-label="Command Palette" hidden>
+    <div class="cmd-input-row">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="cmd-input" class="cmd-input" type="text" placeholder="Type a command, model, or action…" autocomplete="off" />
+      <kbd class="kbd-hint">ESC</kbd>
+    </div>
+    <div id="cmd-list" class="cmd-list" role="listbox"></div>
   </div>
 
   <!-- ========================================================= -->
@@ -512,7 +630,30 @@
     </div>
   </div>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <!-- ========================================================= -->
+  <!-- MODAL 5: KEYBOARD SHORTCUTS                               -->
+  <!-- ========================================================= -->
+  <div id="modal-shortcuts" class="modal" role="dialog" aria-labelledby="modal-shortcuts-title" hidden>
+    <div class="modal-head">
+      <h2 id="modal-shortcuts-title">Keyboard Shortcuts</h2>
+      <button class="icon-close" data-close-modal type="button" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="shortcut-list">
+        <div class="shortcut-row"><span>Open Command Palette</span><kbd class="kbd-key">⌘ K</kbd></div>
+        <div class="shortcut-row"><span>Check Document</span><kbd class="kbd-key">⌘ ↵</kbd></div>
+        <div class="shortcut-row"><span>Save Draft</span><kbd class="kbd-key">⌘ S</kbd></div>
+        <div class="shortcut-row"><span>Switch Check / Rewrite</span><kbd class="kbd-key">⌘ J</kbd></div>
+        <div class="shortcut-row"><span>Toggle Light / Dark Mode</span><kbd class="kbd-key">⌘ ⇧ D</kbd></div>
+        <div class="shortcut-row"><span>Close Popup / Modal</span><kbd class="kbd-key">Esc</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-msg"></span>
+    <button id="toast-action" class="toast-action" type="button" hidden></button>
+  </div>
 
   <script src="/portal.js"></script>
 </body>
