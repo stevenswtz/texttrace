@@ -917,13 +917,18 @@ def create_wsgi_app(*, research_enabled=True):
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Run TextTrace AI V5.0 local web portal & API")
+    import webbrowser
+    p = argparse.ArgumentParser(description="Run TextTrace local web portal & API")
     p.add_argument("--host", default="127.0.0.1", help="Loopback bind address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8080, help="Port number (default 8080)")
+    p.add_argument("--open", action="store_true", help="Automatically open the portal in your default browser")
     p.add_argument("--standard-preview", action="store_true", help="Disable research endpoints for local release rehearsal")
     args = p.parse_args()
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("Refusing non-loopback bind address for local privacy boundary.")
+    if args.open:
+        url = f"http://{args.host}:{args.port}"
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     run_simple(args.host, args.port, create_wsgi_app(research_enabled=not args.standard_preview), threaded=True, use_reloader=False)
 
 

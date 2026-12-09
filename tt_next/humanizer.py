@@ -170,6 +170,117 @@ _HUMAN_LEADINS = (
     "Realistically, ",
 )
 
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+# Chinese (Traditional + Simplified) AI cliché -> natural human pools
+_CJK_PHRASE_REWRITES: list[tuple[str, tuple[str, ...]]] = [
+    ("總而言之，", ("說到底，", "總結來說，", "講到尾，", "")),
+    ("总而言之，", ("说到底，", "说白了，", "归根结底，", "")),
+    ("綜上所述，", ("整體來看，", "說到底，", "簡單來講，", "")),
+    ("综上所述，", ("整体来看，", "说到底，", "简单来说，", "")),
+    ("值得注意的是，", ("其實，", "要留意的是，", "有一點挺明顯，", "")),
+    ("不可否認，", ("確實，", "老實講，", "不得不說，")),
+    ("不可否认，", ("确实，", "老实说，", "不得不承认，")),
+    ("與此同時，", ("另外，", "同時，", "加上，", "但另一方面，")),
+    ("与此同时，", ("另外，", "同时，", "加上，", "另一方面，")),
+    ("由此可見，", ("所以看得出來，", "這樣看來，", "可見")),
+    ("由此可见，", ("所以看得出来，", "这样看来，", "可见")),
+    ("換句話說，", ("也就是說，", "簡單講，", "講白啲，")),
+    ("换句话说，", ("也就是说，", "简单说，", "说白了，")),
+    ("扮演著至關重要的角色", ("影響非常大", "分量很重", "起著很大作用", "佔了很關鍵的位置")),
+    ("扮演着至关重要的角色", ("影响非常大", "分量很重", "起着很大作用")),
+    ("至關重要", ("非常關鍵", "很重要", "少不了")),
+    ("至关重要", ("非常关键", "很重要", "少不了")),
+    ("是一把雙刃劍", ("有利也有弊", "有好有壞", "好壞參半")),
+    ("是一把双刃剑", ("有利也有弊", "有好有坏", "好坏参半")),
+    ("不言而喻", ("大家心裡都有數", "其實很明顯", "不用多說")),
+    ("顯而易見", ("很明顯", "一眼就看得出", "相當清楚")),
+    ("显而易见", ("很明显", "一眼就看得出", "相当清楚")),
+    ("在當今社會", ("現在", "在這個年代", "如今")),
+    ("在当今社会", ("现在", "在这个年代", "如今")),
+    ("深入探討", ("仔細聊聊", "認真看看", "拆開來講")),
+    ("深入探讨", ("仔细聊聊", "认真看看", "拆开来讲")),
+    ("審慎面對", ("小心處理", "認真應對", "多留個心眼")),
+    ("审慎面对", ("小心处理", "认真应对", "多留个心眼")),
+    ("制定完善的應對策略", ("想好實際的應對辦法", "提前做好準備", "訂一套切實的做法")),
+    ("制定完善的应对策略", ("想好实际的应对办法", "提前做好准备", "订一套切实的做法")),
+    ("顯著提高", ("明顯提升", "拉高不少", "大幅加快")),
+    ("显著提高", ("明显提升", "拉高不少", "大幅加快")),
+    ("各行各業", ("不同行業", "很多領域", "各個圈子")),
+    ("各行各业", ("不同行业", "很多领域", "各个圈子")),
+    ("人工智能", ("AI", "AI 技術", "人工智能")),
+    ("首先，", ("先說一點，", "一方面，", "")),
+    ("其次，", ("再來，", "另外，", "還有，")),
+    ("此外，", ("另外，", "還有，", "加上，")),
+    ("我們必須", ("我們得", "大家需要", "真的要")),
+    ("我们必须", ("我们得", "大家需要", "真的要")),
+    ("帶來巨大的發展機遇", ("帶來不少新機會", "打開很多新可能", "創造很多空間")),
+    ("带来巨大的发展机遇", ("带来不少新机会", "打开很多新可能", "创造很多空间")),
+    ("減少重複性勞動", ("省下很多重複工夫", "少做很多機械活")),
+    ("减少重复性劳动", ("省下很多重复工夫", "少做很多机械活")),
+    ("更加個性化的服務體驗", ("更貼合個人需要的體驗", "更個人化的服務")),
+    ("更加个性化的服务体验", ("更贴合个人需要的体验", "更个性化的服务")),
+]
+
+
+def _humanize_cjk_paragraph(
+    para: str,
+    *,
+    mode: str,
+    imperfections: str,
+    locked: list[str],
+    seed: int,
+) -> tuple[str, list[str], list[str]]:
+    rng = random.Random(seed)
+    masked, values = protect(para, locked)
+    summary: list[str] = []
+
+    hits = 0
+    for phrase, pool in _CJK_PHRASE_REWRITES:
+        if phrase in masked:
+            masked = masked.replace(phrase, rng.choice(pool))
+            hits += 1
+    if hits:
+        summary.append(f"Replaced {hits} robotic Chinese AI phrase(s)")
+
+    # Rhythm & punctuation variation in deep / casual mode
+    struct_hits = 0
+    if mode in ("deep", "casual"):
+        if "；" in masked:
+            masked = masked.replace("；", "。", 1)
+            struct_hits += 1
+        if "並且" in masked:
+            masked = masked.replace("並且", rng.choice(("，而且", "，也")), 1)
+            struct_hits += 1
+        if "并且" in masked:
+            masked = masked.replace("并且", rng.choice(("，而且", "，也")), 1)
+            struct_hits += 1
+    if struct_hits:
+        summary.append(f"Adjusted {struct_hits} Chinese clause rhythm break(s)")
+
+    # Optional natural human quirks
+    eff_imp = "subtle" if (mode == "casual" and imperfections == "none") else imperfections
+    imp_hits = 0
+    if eff_imp in ("subtle", "casual"):
+        if "並" in masked and rng.random() < 0.7:
+            masked = masked.replace("並", "，順便", 1) if eff_imp == "casual" else masked.replace("並", "，再", 1)
+            imp_hits += 1
+        if eff_imp == "casual" and "。" in masked:
+            # Replace one formal period with a conversational dash or ellipsis-free comma flow
+            parts = masked.split("。")
+            if len(parts) >= 3 and parts[1].strip():
+                parts[0] = parts[0] + "——" + parts[1].lstrip()
+                parts.pop(1)
+                masked = "。".join(parts)
+                imp_hits += 1
+    if imp_hits:
+        summary.append(f"Added {imp_hits} natural Chinese human quirk(s) ({eff_imp})")
+
+    masked = re.sub(r"[，,]{2,}", "，", masked).strip()
+    masked = re.sub(r"^[，,、]+", "", masked).strip()
+    restored = restore(masked, values)
+    return restored, summary, []
+
 
 def _match_case(original: str, replacement: str) -> str:
     if not replacement:
@@ -514,13 +625,23 @@ def humanize_text(
                 custom_instruction=custom_instruction,
             )
         else:
-            revised, changes, notes = _humanize_paragraph_rules(
-                part,
-                mode=mode,
-                imperfections=imperfections,
-                locked=locked_clean,
-                seed=seed * 97 + para_idx * 13,
-            )
+            cjk_count = len(_CJK_RE.findall(part))
+            if cjk_count >= 12 and cjk_count >= len(re.findall(r"[A-Za-z]+", part)):
+                revised, changes, notes = _humanize_cjk_paragraph(
+                    part,
+                    mode=mode,
+                    imperfections=imperfections,
+                    locked=locked_clean,
+                    seed=seed * 97 + para_idx * 13,
+                )
+            else:
+                revised, changes, notes = _humanize_paragraph_rules(
+                    part,
+                    mode=mode,
+                    imperfections=imperfections,
+                    locked=locked_clean,
+                    seed=seed * 97 + para_idx * 13,
+                )
         rebuilt_parts.append(revised)
         all_changes.extend(changes)
         all_notes.extend(notes)

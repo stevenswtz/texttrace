@@ -165,8 +165,15 @@ def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> d
     high_cut = float(thresholds.get(mode, thresholds["strict"]))
     low_cut = float(thresholds.get("human_low", 0.15))
 
-    # Guard 1: English-calibrated model must not fire all-zero TF-IDF intercept on CJK/non-English prose
+    # Guard 1: Route CJK/Chinese prose to calibrated CJK detector when available
     if cjk_ratio >= 0.25 and cjk_count >= len(latin_words):
+        try:
+            import cjk_detector
+            if cjk_detector.cjk_available():
+                cjk_res = cjk_detector.classify_cjk(cjk_detector.load_cjk(), t, mode=mode)
+                return cjk_res
+        except (ImportError, OSError, ValueError):
+            pass
         return {
             "result": "Uncertain",
             "score": None,
@@ -175,8 +182,8 @@ def classify_v7(bundle: dict[str, Any], text: str, *, mode: str = "strict") -> d
             "mode": mode,
             "model_version": bundle.get("model_version", "texttrace-v7.1-hybrid-stack"),
             "language_warning": (
-                "V7.1 is calibrated on English prose. CJK text cannot be scored reliably by the "
-                "English model; use the paragraph stylometrics cues instead."
+                "V7.1 is calibrated on English prose. CJK model artifact is not installed; "
+                "use the paragraph stylometrics cues instead."
             ),
             "channels": {},
         }

@@ -1,0 +1,8 @@
+{
+  "val_auroc": 0.99763,
+  "test_auroc": 0.99839,
+  "test_strict_recall": 0.8526,
+  "test_strict_fpr": 0.0,
+  "train_rows": 9132,
+  "test_rows": 1420
+}

@@ -13,10 +13,13 @@ TextTrace combines a loopback-only web workspace, a scriptable CLI (`texttrace`)
 - **Guarded Local Copyediting**: Preserves protected terms, numbers, and citations via `[[KEEP_n]]` markers and post-edit verification. Supports deterministic rules copyediting out of the box plus pluggable loopback-only **Ollama / LM Studio / llama.cpp** (`TEXTTRACE_LOCAL_LLM_URL`) or Apple Silicon **MLX**.
 - **Persistent Local Workspace (`/api/drafts`)**: Lightweight SQLite draft store (`~/.texttrace/workspace.sqlite`) so drafts survive browser reloads and port changes without leaving the device.
 - **Document & Export Support**: Accepts pasted text, UTF-8 `.txt`/`.md`, `.docx`, and selectable-text `.pdf`, with PDF and JSON report exports.
-- **Dual-Tier Detection Engines**:
+- **Multi-Mode Local Humanizer (`POST /api/humanize`)**: Rewrites stiff AI prose in **English & Chinese (Traditional/Simplified)** with 3 depth modes (`Natural Polish`, `Deep Humanize`, `Casual Voice`), optional realistic human imperfections (`Off` / `Subtle` / `Natural Quirks`), seeded multi-variation regeneration, `[[KEEP_n]]` protected-term preservation, word-level diff, and instant Before → After AI score re-scanning. Works 100% offline on CPU or supercharged via loopback **Ollama / LM Studio / MLX**.
+- **Dual-Tier Bilingual Detection Engines**:
+  - **V7.1 Hybrid Super-Stack (`v7_multiview`, Default)**: 4.28 MB pure-CPU multi-view English ensemble with length-invariant short-passage calibration (`0.9956` AUROC).
+  - **CJK v1.0 Detector (`models/cjk/cjk_detector.joblib`, Auto-routed)**: 0.76 MB calibrated Chinese/CJK detector trained on group-disjoint `HC3-Chinese` (`0.9984` test AUROC, `0.00%` strict FPR) with Traditional/Simplified canonicalization and Cantonese-aware calibration.
   - **Frozen V2 (`v2_cpu`)**: Verified SHA-256 baseline production model.
-  - **V7.1 Hybrid Super-Stack (`v7_multiview`)**: 4.28 MB pure-CPU multi-view ensemble (Word 1–3 TF-IDF + Char 3–5 TF-IDF + Hard-Negative-Upweighted Linear + Nonlinear Stylometric HistGradientBoosting + Domain-Routed Meta-Stack).
-  - **V8 Neural + Classical Hybrid (`v8_neural_hybrid`)**: End-to-end fine-tuned generic `MiniLM-L6-H384` (zero upstream AI-detection benchmark leakage) fused with V7.1.
+  - **V8 Neural + Classical Hybrid (`v8_neural_hybrid`)**: Optional fine-tuned `MiniLM-L6-H384` + V7.1 fusion.
+- **Reproducible Dataset Builder (`scripts/build_dataset.py`)**: Fetch & merge `HC3-Chinese`, `HC3`, or local Kaggle CSVs (e.g. *Name That LLM*, DAIGT) with exact SHA-256 deduplication and group-disjoint splits.
 
 ---
 

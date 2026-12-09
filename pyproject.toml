@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "texttrace"
-version = "0.3.0"
+version = "0.5.0"
 description = "Local-first writing workspace with explainable paragraph stylometrics, hybrid AI-prose analysis, and guarded local copyediting."
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -39,6 +39,7 @@ py-modules = [
     "research_pool",
     "workspace_state",
     "v3_model",
+    "cjk_detector",
     "v7_detector",
     "v8_detector",
     "v33_runtime",

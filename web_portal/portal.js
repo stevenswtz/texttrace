@@ -222,13 +222,16 @@
       warnBox.hidden = true;
     }
 
-    // Channel breakdown bars
+    // Channel breakdown bars (English V7.1 or Chinese CJK v1)
     const ch = diag.channels || {};
     const chKeys = [
       ["word_lr", "Word Lexical"],
       ["char_lr", "Subword Char"],
       ["hard_lr", "Hard-Neg Linear"],
       ["style_hgb", "Stylometric"],
+      ["cjk_char_lr", "CJK Char N-Gram"],
+      ["cjk_style_hgb", "CJK Stylometric"],
+      ["cjk_cliche_cue", "CJK Cliché Cues"],
     ].filter(([k]) => typeof ch[k] === "number");
 
     if (chKeys.length) {

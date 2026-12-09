@@ -11,3 +11,6 @@ models/v8/minilm_l6_v8/
 models/v8/*.joblib
 dist/
 build/
+
+data/.cache/
+data/built_splits/

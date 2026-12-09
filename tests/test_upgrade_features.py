@@ -199,11 +199,15 @@ class V7DetectorTests(unittest.TestCase):
         if not v7_detector.v7_available():
             self.skipTest("V7 artifact not present in this checkout")
         b = v7_detector.load_v7()
-        # Casual Cantonese must NOT be falsely stamped AI-like
+        # Casual Cantonese must NOT be falsely stamped AI-like (Human-like with CJK model)
         zh_human = "今朝返工差啲遲到，落樓買杯凍啡仲要排長龍，結果趕到地鐵門閂前最後一秒先入到車廂。"
         r_zh = v7_detector.classify_v7(b, zh_human, mode="strict")
-        self.assertEqual(r_zh["result"], "Uncertain")
-        self.assertIn("language_warning", r_zh)
+        self.assertEqual(r_zh["result"], "Human-like")
+
+        # Formulaic Traditional Chinese AI prose detected cleanly
+        zh_ai = "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術對教育與職場的影響不言而喻。與此同時，這也是一把雙刃劍，我們必須審慎面對並制定完善的應對策略。"
+        r_zh_ai = v7_detector.classify_v7(b, zh_ai, mode="strict")
+        self.assertEqual(r_zh_ai["result"], "AI-like")
 
         # Short casual English paragraph (~34w) must NOT be falsely stamped AI-like
         en_human = (
@@ -263,6 +267,18 @@ class V7DetectorTests(unittest.TestCase):
         )
         self.assertEqual(r2.status_code, 200)
         self.assertNotEqual(d1["humanized"], r2.get_json()["humanized"])
+
+        # Chinese humanizer rewrites Traditional AI prose into natural human-like Chinese
+        zh_src = "總而言之，人工智能在當今社會扮演著至關重要的角色。值得注意的是，深入探討這項技術對教育與職場的影響不言而喻。與此同時，這也是一把雙刃劍，我們必須審慎面對並制定完善的應對策略。"
+        r_zh = client.post(
+            "/api/humanize",
+            json={"text": zh_src, "mode": "deep", "imperfections": "casual", "seed": 1, "rescan": True},
+        )
+        self.assertEqual(r_zh.status_code, 200)
+        dz = r_zh.get_json()
+        self.assertTrue(dz["changed"])
+        self.assertEqual(dz["rescan"]["before_result"], "AI-like")
+        self.assertEqual(dz["rescan"]["after_result"], "Human-like")
 
     def test_v8_neural_hybrid_when_present(self):
         import v8_detector
