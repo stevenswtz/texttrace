@@ -14,3 +14,5 @@ build/
 
 data/.cache/
 data/built_splits/
+data/v10_english/
+models/v10_modernbert/

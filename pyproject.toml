@@ -43,6 +43,7 @@ py-modules = [
     "v7_detector",
     "v8_detector",
     "v9_perplexity",
+    "v10_detector",
     "mlx_rewriter",
     "v33_runtime",
     "v37_rhythm_features",

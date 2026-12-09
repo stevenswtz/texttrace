@@ -27,6 +27,7 @@ import v50_runtime
 import v7_detector
 import v8_detector
 import v9_perplexity
+import v10_detector
 from writing_coach import (
     CoachError,
     LocalMLX,
@@ -182,6 +183,19 @@ def list_engines_catalog() -> dict:
                 {"id": "high_recall", "label": "High Recall (<=5% target FPR)"},
             ],
         })
+    if v10_detector.v10_available():
+        engines.append({
+            "id": "v10_modernbert",
+            "name": "V10 ModernBERT Hybrid (RAID/MAGE Adversarial · 149M)",
+            "experimental": False,
+            "production_default": False,
+            "modes": [
+                {"id": "strict", "label": "Strict (Lowest FPR)"},
+                {"id": "balanced", "label": "Balanced"},
+                {"id": "sensitive", "label": "Sensitive"},
+                {"id": "high_recall", "label": "High Recall"},
+            ],
+        })
     if v9_perplexity.v9_available():
         engines.insert(0, {
             "id": "v9_deep_mlx",
@@ -207,7 +221,7 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
     if engine == "v2_cpu" and not verified_v2():
         raise ValueError("V2 integrity verification failed. Restore the verified local V2 artifact.")
     if engine not in {"v2_cpu", "v3_cpu", "v3_hybrid", v33_runtime.ENGINE, v37_runtime.ENGINE,
-                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid", "v9_deep_mlx"}:
+                      v38_runtime.ENGINE, v50_runtime.ENGINE, v50_runtime.HYBRID_ENGINE, "v7_multiview", "v8_neural_hybrid", "v9_deep_mlx", "v10_modernbert"}:
         raise ValueError("Unsupported analysis engine.")
     t0 = perf_counter()
     words = len(tokens(text))
@@ -246,6 +260,24 @@ def run_engine_inference(text: str, doc_name: str, engine: str = "v2_cpu", mode:
             "threshold_low": v7_res["threshold_low"],
             **({"language_warning": v7_res["language_warning"]} if v7_res.get("language_warning") else {}),
             **({"short_text_warning": v7_res["short_text_warning"]} if v7_res.get("short_text_warning") else {}),
+        }
+    elif engine == "v10_modernbert":
+        eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"
+        v10_res = v10_detector.classify_v10(text, mode=eff, use_mlx=True)
+        out = {
+            "engine": "v10_modernbert",
+            "classification": v10_res["result"],
+            "model_version": v10_res["model_version"],
+            "score": v10_res["score"],
+            "mode": eff,
+            "latency_ms": round((perf_counter() - t0) * 1000.0, 2),
+        }
+        diagnostics = {
+            "channels": v10_res["channels"],
+            "threshold_high": v10_res["threshold_high"],
+            "threshold_low": v10_res["threshold_low"],
+            **({"perplexity": v10_res["perplexity"]} if "perplexity" in v10_res else {}),
+            **({"curvature_z": v10_res["curvature_z"]} if "curvature_z" in v10_res else {}),
         }
     elif engine == "v9_deep_mlx":
         eff = mode if mode in ("strict", "balanced", "sensitive", "high_recall") else "strict"

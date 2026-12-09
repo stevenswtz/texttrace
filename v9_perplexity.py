@@ -79,29 +79,30 @@ def compute_mlx_signals(text: str, *, max_tokens: int = 512) -> dict[str, Any]:
     with _LOCK:
         inp = mx.array([ids[:-1]])
         tgt = mx.array(ids[1:])
-        logits = model(inp)[0].astype(mx.float32)  # (T, V)
-        # Stable log-softmax: log p(x_t | x_<t)
-        log_probs = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        logits = model(inp)[0]  # keep native fp16/bf16 to avoid 600MB+ fp32 vocab expansion
+        log_z = mx.logsumexp(logits.astype(mx.float32), axis=-1, keepdims=True)
+        log_probs = logits.astype(mx.float32) - log_z
         probs = mx.exp(log_probs)
 
-        # Actual token log-prob at each step
         actual_lp = log_probs[mx.arange(len(ids) - 1), tgt]
-
-        # Expected log-prob (negative entropy) and variance of next-token log-prob
         mean_lp = mx.sum(probs * log_probs, axis=-1)
         var_lp = mx.maximum(mx.sum(probs * ((log_probs - mean_lp[:, None]) ** 2), axis=-1), 1e-6)
 
-        mean_nll = float(-mx.mean(actual_lp).item())
+        mean_nll_arr = -mx.mean(actual_lp)
+        diff_sum_arr = mx.sum(actual_lp - mean_lp)
+        var_sum_arr = mx.sum(var_lp)
+        nll_std_arr = mx.sqrt(mx.mean(((-actual_lp) - mean_nll_arr) ** 2))
+        mx.eval(mean_nll_arr, diff_sum_arr, var_sum_arr, nll_std_arr)
+
+        mean_nll = float(mean_nll_arr.item())
         ppl = float(math.exp(min(mean_nll, 20.0)))
+        z_curv = float(diff_sum_arr.item()) / math.sqrt(max(float(var_sum_arr.item()), 1e-6))
+        nll_std = float(nll_std_arr.item())
 
-        # Fast-DetectGPT curvature z-score: higher => much more AI-like
-        diff_sum = float(mx.sum(actual_lp - mean_lp).item())
-        var_sum = float(mx.sum(var_lp).item())
-        z_curv = diff_sum / math.sqrt(max(var_sum, 1e-6))
-
-        # Normalized token-level burstiness of surprise (std of NLL across tokens)
-        nll_std = float(mx.sqrt(mx.mean(((-actual_lp) - mean_nll) ** 2)).item())
-        mx.eval(actual_lp)
+        # Release temporary Metal buffers immediately so repeated scans never accumulate RAM
+        del inp, tgt, logits, log_z, log_probs, probs, actual_lp, mean_lp, var_lp
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
 
     # Map log-Perplexity + conditional curvature z-score into a calibrated 0..1 neural AI score.
     # For Qwen3-4B Instruct: AI prose sits tightly around PPL 15–52 (log_ppl ~2.7–3.95, z > -6.8),
@@ -140,7 +141,7 @@ def classify_v9(text: str, *, mode: str = "strict") -> dict[str, Any]:
         if sig["perplexity"] >= 95.0 and sig["curvature_z"] <= -7.5:
             score = 0.25 * float(base_score) + 0.75 * neural_p
         else:
-            score = 0.55 * float(base_score) + 0.45 * neural_p
+            score = 0.70 * float(base_score) + 0.30 * neural_p
     else:
         score = neural_p
 

@@ -550,6 +550,7 @@
       ["char_lr", "Character & Phrasing Patterns"],
       ["hard_lr", "High-Precision Classifier"],
       ["style_hgb", "Sentence Rhythm & Style"],
+      ["v10_modernbert", "V10 ModernBERT Neural (149M)"],
       ["mlx_curvature", "MLX Perplexity & Curvature (V9 Deep)"],
       ["cjk_char_lr", "Chinese Phrasing Model"],
       ["cjk_style_hgb", "Chinese Sentence Rhythm"],
