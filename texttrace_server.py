@@ -732,10 +732,19 @@ def _handle_paragraphs(req):
     raw_min = data.get("min_words")
     min_words = max(15, min(200, int(raw_min))) if isinstance(raw_min, int) else 25
 
+    # For long documents (>350 words), use fast CPU V7.1/CJK for per-passage breakdown
+    # so 2,000+ word essays return in <0.2s with zero Metal GPU contention, while
+    # /api/analyze still runs the full V11 Binoculars / V10 ModernBERT document scan.
+    para_engine = engine
+    if engine in ("v11_binoculars", "v9_deep_mlx", "v10_modernbert") and len(text.split()) > 350:
+        if v7_detector.v7_available():
+            para_engine = "v7_multiview"
+
     def _classify(para_text):
-        return run_engine_inference(para_text, "Paragraph", engine=engine, mode=mode, remember=False)
+        return run_engine_inference(para_text, "Paragraph", engine=para_engine, mode=mode, remember=False)
     result = explain.analyze_paragraphs(text, classifier=_classify, min_words=min_words)
     result["engine"] = engine
+    result["paragraph_engine"] = para_engine
     result["mode"] = mode
     return _json_response(result)
 
