@@ -882,10 +882,82 @@
      ============================================================ */
   function setHumView(mode) {
     const isDiff = mode === "diff";
-    $("hum-view-clean").classList.toggle("active", !isDiff);
+    const isInter = mode === "interactive";
+    $("hum-view-clean").classList.toggle("active", !isDiff && !isInter);
+    if ($("hum-view-interactive")) $("hum-view-interactive").classList.toggle("active", isInter);
     $("hum-view-diff").classList.toggle("active", isDiff);
-    $("hum-output").hidden = isDiff;
+    $("hum-output").hidden = isDiff || isInter;
+    if ($("hum-interactive-view")) $("hum-interactive-view").hidden = !isInter;
     $("hum-diff-view").hidden = !isDiff;
+  }
+
+  function renderInteractiveRewrite(text) {
+    const el = $("hum-interactive-view");
+    if (!el) return;
+    // Split into clickable sentences (English & Chinese) while preserving paragraphs
+    const sents = [];
+    const paras = String(text || "").split(/(\r?\n[ \t]*\r?\n+)/);
+    const html = paras
+      .map((chunk) => {
+        if (!chunk.trim()) return chunk;
+        const parts = chunk.match(/[^.!?。！？]+[.!?。！？]*["”’」』)]*\s*/g) || [chunk];
+        return parts
+          .map((raw) => {
+            const trimmed = raw.trim();
+            if (!trimmed) return raw;
+            const idx = sents.length;
+            sents.push(trimmed);
+            return `<span class="qb-sent" data-qidx="${idx}" title="Click to rephrase this sentence (QuillBot-style)">${esc(trimmed)}</span> `;
+          })
+          .join("");
+      })
+      .join("");
+    el.innerHTML = html || '<p class="empty-note">Run a rewrite first to click and rephrase individual sentences.</p>';
+    state._qbSents = sents;
+    el.querySelectorAll(".qb-sent").forEach((sp) => {
+      sp.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const idx = Number(sp.dataset.qidx);
+        const origSent = state._qbSents[idx];
+        if (!origSent) return;
+        el.querySelectorAll(".qb-sent.active").forEach((x) => x.classList.remove("active"));
+        sp.classList.add("active");
+        const locked = $("hum-locked").value.split(",").map((x) => x.trim()).filter(Boolean);
+        showToast("Generating alternative phrasing…");
+        try {
+          state._qbSeed = (state._qbSeed || 1) + 1;
+          const res = await api("/api/humanize", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: origSent,
+              mode: state.humMode,
+              imperfections: state.humImp,
+              locked_terms: locked,
+              use_llm: state.humEngine === "llm",
+              use_cloud: state.humEngine === "cloud",
+              seed: state._qbSeed,
+              rescan: false,
+            }),
+          });
+          const alt = (res.humanized || "").trim();
+          if (alt && alt !== origSent) {
+            const prevFull = $("hum-output").value;
+            const updatedFull = prevFull.replace(origSent, alt);
+            $("hum-output").value = updatedFull;
+            renderInteractiveRewrite(updatedFull);
+            showToast("Rephrased sentence", "Undo", () => {
+              $("hum-output").value = prevFull;
+              renderInteractiveRewrite(prevFull);
+            });
+          } else {
+            showToast("Same phrasing returned — click again for another variation");
+          }
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
   }
 
   async function runHumanize() {
@@ -920,7 +992,9 @@
       $("btn-hum-variation").disabled = false;
       $("btn-hum-copy").disabled = false;
       $("btn-hum-apply").disabled = false;
+      if ($("hum-view-interactive")) $("hum-view-interactive").disabled = false;
       $("hum-view-diff").disabled = false;
+      renderInteractiveRewrite(res.humanized || "");
 
       const diffHtml = (res.diff || [])
         .map((d) => {
@@ -1540,6 +1614,7 @@
       runHumanize();
     });
     $("hum-view-clean").addEventListener("click", () => setHumView("clean"));
+    if ($("hum-view-interactive")) $("hum-view-interactive").addEventListener("click", () => setHumView("interactive"));
     $("hum-view-diff").addEventListener("click", () => setHumView("diff"));
     $("btn-hum-copy").addEventListener("click", async () => {
       const txt = $("hum-output").value;

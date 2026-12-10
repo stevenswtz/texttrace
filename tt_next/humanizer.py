@@ -18,8 +18,8 @@ from typing import Any
 
 from writing_coach import check_revision, protect, restore
 
-MODES = ("polish", "deep", "casual")
-IMPERFECTION_LEVELS = ("none", "subtle", "casual")
+MODES = ("polish", "deep", "academic", "casual")
+IMPERFECTION_LEVELS = ("none", "subtle", "student", "casual")
 
 # ---------------------------------------------------------------------------
 # Stage A: Formulaic transitions & stiff multi-word phrases
@@ -261,10 +261,16 @@ def _humanize_cjk_paragraph(
     # Optional natural human quirks
     eff_imp = "subtle" if (mode == "casual" and imperfections == "none") else imperfections
     imp_hits = 0
-    if eff_imp in ("subtle", "casual"):
+    if eff_imp in ("subtle", "student", "casual"):
         if "並" in masked and rng.random() < 0.7:
-            masked = masked.replace("並", "，順便", 1) if eff_imp == "casual" else masked.replace("並", "，再", 1)
+            masked = masked.replace("並", "，順便", 1) if eff_imp in ("student", "casual") else masked.replace("並", "，再", 1)
             imp_hits += 1
+        if eff_imp == "student" and "的" in masked and rng.random() < 0.65:
+            # Slight colloquial relaxation in Chinese drafts ("因此，" -> "所以")
+            new_m, n = re.subn(r"因此，", "所以", masked, count=1)
+            if n:
+                masked = new_m
+                imp_hits += 1
         if eff_imp == "casual" and "。" in masked:
             # Replace one formal period with a conversational dash or ellipsis-free comma flow
             parts = masked.split("。")
@@ -375,11 +381,11 @@ def _restructure_sentences(para: str, rng: random.Random, *, mode: str) -> tuple
 
 
 def _apply_imperfections(para: str, rng: random.Random, *, level: str) -> tuple[str, int]:
-    """Add realistic, readable human quirks (never mangling facts or protected markers)."""
+    """Add realistic, readable human quirks / non-100% grammar touches (never mangling facts or protected markers)."""
     if level == "none":
         return para, 0
     changes = 0
-    max_quirks = 2 if level == "subtle" else 4
+    max_quirks = 2 if level == "subtle" else (4 if level == "student" else 5)
 
     # 1. Drop optional "that" after common verbs ("shows that the" -> "shows the")
     if changes < max_quirks:
@@ -394,17 +400,40 @@ def _apply_imperfections(para: str, rng: random.Random, *, level: str) -> tuple[
             para = new_p
             changes += n
 
-    # 2. Relax comma before "and" / "so" in one mid-sentence spot
+    # 2. Relax comma before "and" / "so" / "but" in one mid-sentence spot
     if changes < max_quirks:
-        new_p, n = re.subn(r",\s+(and|so)\s+([a-z])", r" \1 \2", para, count=1)
+        new_p, n = re.subn(r",\s+(and|so|but)\s+([a-z])", r" \1 \2", para, count=1)
         if n:
             para = new_p
             changes += n
 
-    if level == "casual":
-        # 3. Colloquial "fewer" -> "less" or "often" -> "pretty often" / "very" -> "pretty"
+    if level in ("student", "casual"):
+        # 3. Realistic non-100% student grammar quirks (still 100% readable, never gibberish)
+        if changes < max_quirks:
+            # Drop comma after short introductory adverb ("Actually, " -> "Actually ")
+            new_p, n = re.subn(
+                r"\b(Actually|Honestly|Basically|Overall|Still|Also|In fact|At first),\s+([a-z])",
+                r"\1 \2",
+                para,
+                count=1,
+            )
+            if n:
+                para = new_p
+                changes += n
+        if changes < max_quirks:
+            # Casual "a lot of" / "less" / "kind of" / "a bit"
+            new_p, n = re.subn(r"\bmany\s+(of\s+the\s+)?", "a lot of ", para, count=1, flags=re.I)
+            if n:
+                para = new_p
+                changes += n
         if changes < max_quirks:
             new_p, n = re.subn(r"\bfewer\b", "less", para, count=1, flags=re.I)
+            if n:
+                para = new_p
+                changes += n
+        if changes < max_quirks:
+            # Light comma-splice / casual connector relaxation (". However, " -> ", though ")
+            new_p, n = re.subn(r"\.\s+(?:However|Yet),\s+([A-Z])", lambda m: ", though " + m.group(1).lower(), para, count=1)
             if n:
                 para = new_p
                 changes += n
@@ -429,7 +458,13 @@ def _apply_imperfections(para: str, rng: random.Random, *, level: str) -> tuple[
                 para = new_p
                 changes += n
         if changes < max_quirks:
-            new_p, n = re.subn(r"\b(really|very)\s+(important|big|useful|helpful|good)\b", r"pretty \2", para, count=1, flags=re.I)
+            new_p, n = re.subn(r"\b(really|very|quite)\s+(important|big|useful|helpful|good|clear)\b", r"pretty \2", para, count=1, flags=re.I)
+            if n:
+                para = new_p
+                changes += n
+        if level == "student" and changes < max_quirks:
+            # Subtle student-draft phrasing: "due to the fact that" / "in order to" / "slightly" -> "a bit"
+            new_p, n = re.subn(r"\bslightly\b", "a bit", para, count=1, flags=re.I)
             if n:
                 para = new_p
                 changes += n
@@ -553,6 +588,11 @@ def _humanize_paragraph_llm(
             "openings and grammar structures, use natural contractions, and replace textbook vocabulary with everyday phrasing. "
             "Keep every core fact intact."
         ),
+        "academic": (
+            "Rewrite this passage in an authentic university-student academic voice—clear, direct, and grounded, "
+            "with varied sentence lengths (mix brief statements with detailed explanations) and ZERO robotic AI transitions "
+            "('Furthermore', 'Moreover', 'In conclusion'). Keep all technical terms, numbers, and citations intact."
+        ),
         "casual": (
             "Rewrite this passage in a relaxed, real-person conversational voice with varied rhythm, "
             "everyday wording, and natural flow."
@@ -561,6 +601,11 @@ def _humanize_paragraph_llm(
     imp_prompt = {
         "none": "Keep grammar clean and natural.",
         "subtle": "Add 1–2 subtle human quirks (drop an optional 'that', start a sentence with 'But' or 'So', or use slightly relaxed punctuation) so it doesn't feel 100% textbook-perfect.",
+        "student": (
+            "Write like a real human student's draft rather than 100%-perfect textbook prose: include 2–3 natural, "
+            "readable imperfections (such as a relaxed comma, slightly uneven sentence flow, informal connector like "
+            "'a bit' or 'pretty much', or minor colloquial phrasing) while keeping the meaning 100% clear."
+        ),
         "casual": "Include a few light, realistic human imperfections (informal phrasing, relaxed comma placement, a conversational aside or minor colloquial grammar quirk) while staying completely clear and readable.",
     }[imperfections]
     retry_hint = ""

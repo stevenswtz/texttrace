@@ -270,18 +270,20 @@
           <div class="ctrl-block">
             <span class="ctrl-title">Style</span>
             <div class="pill-seg" id="hum-mode-group">
-              <button class="pill-seg-btn" data-hmode="polish" type="button">Natural</button>
-              <button class="pill-seg-btn active" data-hmode="deep" type="button">Deep Rewrite</button>
+              <button class="pill-seg-btn" data-hmode="polish" type="button">Standard</button>
+              <button class="pill-seg-btn active" data-hmode="deep" type="button">Humanize</button>
+              <button class="pill-seg-btn" data-hmode="academic" type="button">Academic</button>
               <button class="pill-seg-btn" data-hmode="casual" type="button">Casual</button>
             </div>
           </div>
 
           <div class="ctrl-block">
-            <span class="ctrl-title">Human Touch</span>
+            <span class="ctrl-title">Grammar &amp; Mistakes</span>
             <div class="pill-seg" id="hum-imp-group">
-              <button class="pill-seg-btn" data-himp="none" type="button">Clean</button>
+              <button class="pill-seg-btn" data-himp="none" type="button">100% Clean</button>
               <button class="pill-seg-btn active" data-himp="subtle" type="button">Subtle</button>
-              <button class="pill-seg-btn" data-himp="casual" type="button">Natural Quirks</button>
+              <button class="pill-seg-btn" data-himp="student" type="button">Student Draft</button>
+              <button class="pill-seg-btn" data-himp="casual" type="button">Casual Quirks</button>
             </div>
           </div>
 
@@ -339,6 +341,7 @@
             <div class="toolbar-right">
               <div class="seg-mini">
                 <button id="hum-view-clean" class="seg-mini-btn active" type="button">Clean</button>
+                <button id="hum-view-interactive" class="seg-mini-btn" type="button" disabled>Interactive</button>
                 <button id="hum-view-diff" class="seg-mini-btn" type="button" disabled>Changes</button>
               </div>
               <button id="btn-hum-copy" class="btn-subtle" type="button" disabled>Copy</button>
@@ -348,6 +351,7 @@
 
           <div id="hum-summary-bar" class="summary-chips" hidden></div>
           <textarea id="hum-output" class="doc-canvas rewrite-canvas" readonly placeholder="Your rewritten version will appear here, along with a live Before → After AI check."></textarea>
+          <div id="hum-interactive-view" class="diff-canvas" hidden></div>
           <div id="hum-diff-view" class="diff-canvas" hidden></div>
         </section>
       </div>
