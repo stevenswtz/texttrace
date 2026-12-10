@@ -198,6 +198,193 @@ def compute_stylometrics(paragraph: str) -> dict:
     }
 
 
+_METADATA_RE = re.compile(
+    r"(?:\b(?:student\s*(?:name|id|no\.?)|subject\s*teacher|course\s*(?:code|title)|"
+    r"word\s*count|submission\s*date|submitted\s*by|semester\s*\d|instructor|lecturer|"
+    r"module\s*code|assignment\s*\d|project\s*\[\d)\b|"
+    r"\b[A-Z]{3,5}\d{3,4}[A-Z]?\b|\b\d{8}[A-Z]\b|\b\d{1,2}/\d{1,2}/20\d{2}\b)",
+    re.IGNORECASE,
+)
+
+_REF_HEADER_RE = re.compile(
+    r"(?:^|\n|\.\s+)(?:\d+(?:\.\d+)?\s+)?(?:References|Bibliography|Works\s+Cited|Reference\s+List)\b(?:\s*:)?(?=\s|$)",
+    re.IGNORECASE,
+)
+
+_CITATION_RE = re.compile(
+    r"(?:https?://(?:dx\.)?doi\.org/|https?://\S+|\(\d{4}[a-z]?\)\.|"
+    r"\(n\.d\.[^)]*\)|\[PowerPoint\s+slides\]|\[PDF\]|\bpp?\.\s*\d+[-–]\d+|"
+    r"\b(?:Journal|Proceedings|University\s+Press|Blackboard,\s+The)\b)",
+    re.IGNORECASE,
+)
+
+
+def _find_references_offset(text: str) -> int | None:
+    """Locate the start of a References / Bibliography section, even in flattened PDF pastes."""
+    n = len(text)
+    if n < 120:
+        return None
+    matches = list(_REF_HEADER_RE.finditer(text))
+    for m in reversed(matches):
+        pos = m.start()
+        # References almost always appear in the second half of a document
+        if pos >= int(n * 0.40):
+            tail = text[pos : pos + 350]
+            if _CITATION_RE.search(tail) or re.search(r"\(\d{4}\)", tail) or "\n" in text[pos : pos + 30]:
+                # Advance past leading separator (newline or period+space)
+                raw = m.group(0)
+                offset = len(raw) - len(raw.lstrip(".\r\n "))
+                return pos + offset
+    return None
+
+
+def _classify_non_body_sentence(sent: str, abs_start: int, ref_start: int | None) -> tuple[str, str] | None:
+    """Return (category, reason) if sentence is cover metadata, reference, heading, or table/page number."""
+    s = sent.strip()
+    if not s:
+        return ("metadata", "Empty / whitespace")
+    if ref_start is not None and abs_start >= ref_start:
+        return ("reference", "References / Bibliography (excluded from AI scoring)")
+    # Standalone page number (e.g. "6", "Page 3")
+    if re.fullmatch(r"(?:page\s*)?\d{1,3}", s, re.IGNORECASE):
+        return ("table_or_number", "Page number (excluded from AI scoring)")
+    # Explicit citation line (DOI, URL, n.d., PowerPoint slides)
+    if len(_CITATION_RE.findall(s)) >= 2 or "doi.org/" in s.lower() or "(n.d." in s.lower():
+        return ("reference", "Reference / Citation (excluded from AI scoring)")
+    # Cover page / Student / Course metadata
+    meta_hits = _METADATA_RE.findall(s)
+    words = s.split()
+    if len(meta_hits) >= 2 and len(words) <= 55:
+        return ("cover_metadata", "Cover page / Student & Course metadata (excluded from AI scoring)")
+    if len(meta_hits) >= 1 and len(words) <= 22 and not s.endswith("."):
+        return ("cover_metadata", "Cover page / Course header (excluded from AI scoring)")
+    # Numeric table dump (e.g. "Result 0.13093 0.10771 0.02322 (17.73%)")
+    nums = re.findall(r"\b\d+(?:\.\d+)?%?\b", s)
+    if len(nums) >= 4 and (len(nums) / max(1, len(words))) >= 0.28:
+        return ("table_or_number", "Numeric table / metric row (excluded from AI scoring)")
+    # Short section heading without sentence punctuation
+    if len(words) <= 8 and not re.search(r"[.!?。！？]$", s):
+        return ("heading", "Section heading (excluded from AI scoring)")
+    return None
+
+
+def _segment_passages(text: str, ref_start: int | None) -> list[tuple[int, int, bool]]:
+    """Segment text into (start, end, is_reference_block) tuples.
+
+    Handles PDF/Word pastes where blank lines are collapsed into single newlines or
+    completely flattened into one giant paragraph, and isolates the References tail.
+    """
+    body_end = ref_start if ref_start is not None else len(text)
+    body_text = text[:body_end]
+
+    starts = [0] + [m.end() for m in PARA.finditer(body_text)]
+    ends = [m.start() for m in PARA.finditer(body_text)] + [len(body_text)]
+    raw_blocks: list[tuple[int, int]] = []
+    for a, b in zip(starts, ends):
+        seg = body_text[a:b]
+        s = a + len(seg) - len(seg.lstrip())
+        e = a + len(seg.rstrip())
+        if s < e:
+            raw_blocks.append((s, e))
+
+    final_blocks: list[tuple[int, int, bool]] = []
+    for s, e in raw_blocks:
+        chunk = body_text[s:e]
+        w_cnt = len(chunk.split())
+        cjk_cnt = len(_CJK_CHAR_RE.findall(chunk))
+        if w_cnt <= 165 and cjk_cnt <= 260:
+            final_blocks.append((s, e, False))
+            continue
+
+        # 1) Try splitting on single newlines first
+        line_spans: list[tuple[int, int]] = []
+        pos = s
+        for part in chunk.split("\n"):
+            ps = pos + len(part) - len(part.lstrip())
+            pe = pos + len(part.rstrip())
+            if ps < pe:
+                line_spans.append((ps, pe))
+            pos += len(part) + 1
+
+        if len(line_spans) >= 2:
+            cur_s, cur_e = line_spans[0]
+            for ns, ne in line_spans[1:]:
+                cur_txt = body_text[cur_s:cur_e]
+                if len(cur_txt.split()) < 75 and len(_CJK_CHAR_RE.findall(cur_txt)) < 140:
+                    cur_e = ne
+                else:
+                    final_blocks.append((cur_s, cur_e, False))
+                    cur_s, cur_e = ns, ne
+            final_blocks.append((cur_s, cur_e, False))
+            continue
+
+        # 2) Flattened PDF paste with no newlines: chunk cleanly at sentence boundaries (~115-145 words)
+        sent_bounds = sorted(
+            set(
+                [m.end() for m in END.finditer(chunk)]
+                + ([m.end() for m in _CJK_SENT_END.finditer(chunk)] if cjk_cnt else [])
+                + [len(chunk)]
+            )
+        )
+        cur_start = 0
+        for b_pos in sent_bounds:
+            seg_txt = chunk[cur_start:b_pos]
+            acc_units = len(seg_txt.split()) + len(_CJK_CHAR_RE.findall(seg_txt)) // 2
+            if acc_units >= 115 or b_pos == len(chunk):
+                sub = chunk[cur_start:b_pos]
+                ss = s + cur_start + len(sub) - len(sub.lstrip())
+                ee = s + cur_start + len(sub.rstrip())
+                if ss < ee:
+                    final_blocks.append((ss, ee, False))
+                cur_start = b_pos
+
+    if ref_start is not None:
+        tail = text[ref_start:]
+        rs = ref_start + len(tail) - len(tail.lstrip())
+        re_ = ref_start + len(tail.rstrip())
+        if rs < re_:
+            final_blocks.append((rs, re_, True))
+
+    return final_blocks
+
+
+def _score_sentences_batch(sentences: list[str], is_cjk: bool) -> list[float | None]:
+    """Compute genuine per-sentence AI probabilities using fast local models (V7.1 / CJK).
+
+    Uses a 1-sentence + neighbor context window for short sentences so every sentence
+    receives its own calibrated likelihood rather than copying a flat paragraph score.
+    """
+    if not sentences:
+        return []
+    try:
+        if is_cjk:
+            import cjk_detector
+            if cjk_detector.cjk_available():
+                bundle = cjk_detector.load_cjk()
+                return [
+                    float(cjk_detector.classify_cjk(bundle, s).get("score") or 0.5)
+                    for s in sentences
+                ]
+        else:
+            import v7_detector
+            if v7_detector.v7_available():
+                bundle = v7_detector.load_v7()
+                windows: list[str] = []
+                n = len(sentences)
+                for idx, s in enumerate(sentences):
+                    if len(s.split()) >= 14 or n == 1:
+                        windows.append(s)
+                    else:
+                        prev_s = sentences[idx - 1] if idx > 0 else ""
+                        next_s = sentences[idx + 1] if idx + 1 < n else ""
+                        windows.append(" ".join(x for x in (prev_s, s, next_s) if x))
+                probs, _, _ = v7_detector.score_v7_bundle(bundle, windows)
+                return [float(p) for p in probs]
+    except Exception:
+        pass
+    return [None] * len(sentences)
+
+
 def _score_sentences_in_paragraph(
     para: str,
     para_start: int,
@@ -205,8 +392,9 @@ def _score_sentences_in_paragraph(
     para_score: float | None,
     para_cls: str | None,
     is_cjk: bool,
+    ref_start: int | None = None,
 ) -> list[dict]:
-    """Compute directional sentence-level AI likelihood and highlight tiers (GPTZero-style)."""
+    """Compute genuine per-sentence AI likelihoods (0-100%) and highlight tiers."""
     boundaries = [m.end() for m in END.finditer(para)]
     if is_cjk or _CJK_CHAR_RE.search(para):
         boundaries.extend(m.end() for m in _CJK_SENT_END.finditer(para))
@@ -215,16 +403,56 @@ def _score_sentences_in_paragraph(
     base = para_score if isinstance(para_score, (int, float)) else (
         0.82 if para_cls == "AI-like" else 0.18 if para_cls == "Human-like" else 0.50
     )
-    results: list[dict] = []
+
+    raw_items: list[tuple[int, int, str]] = []
     for a, b in zip(cuts[:-1], cuts[1:]):
         raw = para[a:b]
         lead = len(raw) - len(raw.lstrip())
         trail = len(raw) - len(raw.rstrip())
         s = a + lead
         e = b - trail
-        if s >= e:
+        if s < e:
+            raw_items.append((s, e, para[s:e]))
+
+    body_indices: list[int] = []
+    body_texts: list[str] = []
+    non_body_map: dict[int, tuple[str, str]] = {}
+    for idx, (s, _e, sent) in enumerate(raw_items):
+        nb = _classify_non_body_sentence(sent, para_start + s, ref_start)
+        if nb is not None:
+            non_body_map[idx] = nb
+        else:
+            body_indices.append(idx)
+            body_texts.append(sent)
+
+    sent_model_scores = _score_sentences_batch(body_texts, is_cjk=is_cjk)
+    model_score_by_idx = {idx: sc for idx, sc in zip(body_indices, sent_model_scores)}
+
+    results: list[dict] = []
+    for idx, (s, e, sent) in enumerate(raw_items):
+        abs_s = para_start + s
+        abs_e = para_start + e
+        units = _count_units(sent, is_cjk=is_cjk)
+        n_units = len(units)
+
+        if idx in non_body_map:
+            cat, reason = non_body_map[idx]
+            results.append({
+                "text": sent,
+                "start": abs_s,
+                "end": abs_e,
+                "start_utf16": u16[abs_s],
+                "end_utf16": u16[abs_e],
+                "words": n_units,
+                "ai_likelihood": 0.0,
+                "ai_percent": 0,
+                "tier": "neutral",
+                "section_type": cat,
+                "formulaic_hits": [],
+                "reason": reason,
+            })
             continue
-        sent = para[s:e]
+
         hits: list[str] = []
         for phrase, pat in _PHRASE_PATTERNS:
             if pat.search(sent):
@@ -234,24 +462,33 @@ def _score_sentences_in_paragraph(
                 if phrase in sent:
                     hits.append(phrase)
 
-        units = _count_units(sent, is_cjk=is_cjk)
-        n_units = len(units)
-        # Adjust sentence likelihood around paragraph model score using transparent local cues
+        m_prob = model_score_by_idx.get(idx)
+        if isinstance(m_prob, float) and math.isfinite(m_prob):
+            blended = 0.55 * m_prob + 0.45 * base
+        else:
+            blended = base
+
         delta = 0.0
         if hits:
-            delta += min(0.22, 0.09 * len(hits))
-        if not is_cjk and re.search(r"\b(?:I'm|don't|can't|won't|didn't|wasn't|it's|that's|honestly|pretty much|kind of)\b", sent, re.I):
-            delta -= 0.14
-        if not is_cjk and any(ch in sent for ch in ("!", "—", "?")):
-            delta -= 0.06
-        if is_cjk and any(k in sent for k in ("係", "唔", "咗", "啲", "喺", "嘅", "冇", "真係")):
-            delta -= 0.18
+            delta += min(0.20, 0.08 * len(hits))
+        if not is_cjk:
+            if re.search(r"\b(?:I'm|don't|can't|won't|didn't|wasn't|it's|that's|honestly|pretty much|kind of)\b", sent, re.I):
+                delta -= 0.14
+            if sent and sent[0].islower():
+                delta -= 0.18
+            if re.match(r"^(?:However|Therefore|Furthermore|Moreover|Additionally|Consequently|Overall),", sent):
+                delta += 0.07
+            if any(ch in sent for ch in ("!", "—", "?")):
+                delta -= 0.05
+        else:
+            if any(k in sent for k in ("係", "唔", "咗", "啲", "喺", "嘅", "冇", "真係")):
+                delta -= 0.18
 
-        sent_prob = max(0.03, min(0.98, base + delta))
-        if para_cls == "Human-like" and not hits:
-            sent_prob = min(sent_prob, 0.42)
+        sent_prob = max(0.03, min(0.98, blended + delta))
+        if para_cls == "Human-like" and not hits and (m_prob is None or m_prob < 0.65):
+            sent_prob = min(sent_prob, 0.44)
 
-        tier = "high" if sent_prob >= 0.72 else ("medium" if sent_prob >= 0.45 else "low")
+        tier = "high" if sent_prob >= 0.70 else ("medium" if sent_prob >= 0.44 else "low")
         reason = (
             f"Contains AI-style phrasing ({', '.join(hits[:2])})"
             if hits
@@ -261,8 +498,6 @@ def _score_sentences_in_paragraph(
                 else ("Moderate AI phrasing patterns" if tier == "medium" else "Natural human variation")
             )
         )
-        abs_s = para_start + s
-        abs_e = para_start + e
         results.append({
             "text": sent,
             "start": abs_s,
@@ -273,6 +508,7 @@ def _score_sentences_in_paragraph(
             "ai_likelihood": round(sent_prob, 3),
             "ai_percent": int(round(sent_prob * 100)),
             "tier": tier,
+            "section_type": "body",
             "formulaic_hits": hits,
             "reason": reason,
         })
@@ -288,8 +524,8 @@ def analyze_paragraphs(
     """Split text into paragraphs, attach stylometrics, sentence highlights, and GPTZero-style summary."""
     validate(text)
     u16 = _utf16_table(text)
-    starts = [0] + [m.end() for m in PARA.finditer(text)]
-    ends = [m.start() for m in PARA.finditer(text)] + [len(text)]
+    ref_start = _find_references_offset(text)
+    spans = _segment_passages(text, ref_start)
 
     paragraphs: list[dict] = []
     all_sentences: list[dict] = []
@@ -297,24 +533,19 @@ def analyze_paragraphs(
     human_count = 0
     insufficient_count = 0
 
-    for a, b in zip(starts, ends):
-        raw = text[a:b]
-        s = a + len(raw) - len(raw.lstrip())
-        e = a + len(raw.rstrip())
-        if s >= e:
-            continue
+    for s, e, is_ref_block in spans:
         para = text[s:e]
         metrics = compute_stylometrics(para)
         words = metrics["word_count"]
         is_cjk = metrics.get("language_script") == "cjk"
 
-        status = "insufficient_text"
+        status = "excluded_reference" if is_ref_block else "insufficient_text"
         classification = None
         model_version = None
         score = None
-        confidence_band = "insufficient"
+        confidence_band = "excluded" if is_ref_block else "insufficient"
 
-        if classifier is not None and words >= min_words:
+        if not is_ref_block and classifier is not None and words >= min_words:
             try:
                 rep = classifier(para)
                 classification = rep.get("result")
@@ -337,11 +568,11 @@ def analyze_paragraphs(
             ai_count += 1
         elif classification == "Human-like":
             human_count += 1
-        else:
+        elif not is_ref_block:
             insufficient_count += 1
 
         para_idx = len(paragraphs) + 1
-        para_sents = _score_sentences_in_paragraph(para, s, u16, score, classification, is_cjk)
+        para_sents = _score_sentences_in_paragraph(para, s, u16, score, classification, is_cjk, ref_start=ref_start)
         for ps in para_sents:
             ps["paragraph_index"] = para_idx
             all_sentences.append(ps)
@@ -369,13 +600,15 @@ def analyze_paragraphs(
     assessed = sum(1 for p in paragraphs if p["status"] == "assessed")
     mixed_signal = ai_count > 0 and human_count > 0
 
-    # GPTZero-style 3-way word-weighted breakdown (AI % / Mixed % / Human %)
-    total_w = max(1, sum(max(1, s["words"]) for s in all_sentences))
-    ai_w = sum(max(1, s["words"]) for s in all_sentences if s["tier"] == "high")
-    mix_w = sum(max(1, s["words"]) for s in all_sentences if s["tier"] == "medium")
-    ai_pct = int(round(100 * ai_w / total_w))
-    mixed_pct = int(round(100 * mix_w / total_w))
-    human_pct = max(0, 100 - ai_pct - mixed_pct)
+    # GPTZero-style 3-way word-weighted breakdown (excluding neutral cover-page, headings & references)
+    scored_sents = [s for s in all_sentences if s["tier"] != "neutral"]
+    excluded_counts = Counter(s.get("section_type", "metadata") for s in all_sentences if s["tier"] == "neutral")
+    total_w = max(1, sum(max(1, s["words"]) for s in scored_sents))
+    ai_w = sum(max(1, s["words"]) for s in scored_sents if s["tier"] == "high")
+    mix_w = sum(max(1, s["words"]) for s in scored_sents if s["tier"] == "medium")
+    ai_pct = int(round(100 * ai_w / total_w)) if scored_sents else 0
+    mixed_pct = int(round(100 * mix_w / total_w)) if scored_sents else 0
+    human_pct = max(0, 100 - ai_pct - mixed_pct) if scored_sents else 0
 
     # Document-level Burstiness & Predictability (plain-language GPTZero-style metrics)
     doc_metrics = compute_stylometrics(text)
@@ -421,6 +654,7 @@ def analyze_paragraphs(
             "burstiness_cv": cv,
             "predictability": predictability_label,
             "lexical_diversity": ttr,
+            "excluded_sections": dict(excluded_counts),
         },
         "top_ai_sentences": top_ai_sentences,
         "paragraphs": paragraphs,

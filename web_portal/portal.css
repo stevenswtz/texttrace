@@ -341,6 +341,7 @@ html, body {
 .hl-sent.high { background: rgba(220, 38, 38, 0.16); border-bottom: 2px solid var(--ai-line); }
 .hl-sent.medium { background: rgba(217, 119, 6, 0.14); border-bottom: 2px solid var(--warn-line); }
 .hl-sent.low { background: rgba(22, 163, 74, 0.08); }
+.hl-sent.neutral { background: transparent; color: var(--ink-2); border-bottom: 1px dashed var(--border-strong); }
 .hl-sent.selected { box-shadow: 0 0 0 2px var(--accent); }
 
 /* GPTZero 3-way Composition Bar & Profile Strip */

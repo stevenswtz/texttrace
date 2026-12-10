@@ -101,9 +101,9 @@ def compute_binoculars(text: str, *, max_tokens: int = 384) -> dict[str, Any]:
 
     # Lower Binoculars score => MORE AI-like!
     # Empirically calibrated for Qwen2.5-3B Base/Instruct 4-bit:
-    #   AI prose (including plain-style anti-cliché AI): bino 1.00 – 1.23
-    #   Human prose (casual, tech, HK ESL):              bino 1.27 – 1.40+
-    ai_prob = 1.0 / (1.0 + math.exp(18.0 * (bino_score - 1.250)))
+    #   AI prose (including plain-style anti-cliché AI): bino 1.00 – 1.19
+    #   Human prose (casual, tech, HK ESL student):      bino 1.23 – 1.40+
+    ai_prob = 1.0 / (1.0 + math.exp(16.0 * (bino_score - 1.215)))
     return {
         "binoculars_score": round(bino_score, 4),
         "observer_nll": round(ppl_val, 4),

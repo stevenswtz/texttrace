@@ -385,6 +385,14 @@
 
     const diag = report.v50_diagnostics || {};
     const warns = [diag.language_warning, diag.short_text_warning].filter(Boolean);
+    const excl = (s && s.excluded_sections) || {};
+    const exclParts = [];
+    if (excl.cover_metadata) exclParts.push(`${excl.cover_metadata} cover/student header`);
+    if (excl.reference) exclParts.push(`${excl.reference} reference`);
+    if (excl.table_or_number) exclParts.push(`${excl.table_or_number} table/page`);
+    if (exclParts.length) {
+      warns.push(`Auto-excluded from AI score: ${exclParts.join(", ")}.`);
+    }
     const notice = $("verdict-notice");
     if (warns.length) {
       notice.hidden = false;
@@ -426,7 +434,10 @@
           .map((s) => {
             const sidx = flatSents.length;
             flatSents.push(s);
-            return `<span class="hl-sent ${esc(s.tier)}" data-sidx="${sidx}" title="${s.ai_percent}% AI likelihood — click to inspect or rewrite">${underlineFormulaic(s.text, s.formulaic_hits)}</span>`;
+            const tip = s.tier === "neutral"
+              ? `${s.reason || "Excluded metadata / reference"}`
+              : `${s.ai_percent}% AI likelihood — click to inspect or rewrite`;
+            return `<span class="hl-sent ${esc(s.tier)}" data-sidx="${sidx}" title="${esc(tip)}">${underlineFormulaic(s.text, s.formulaic_hits)}</span>`;
           })
           .join(" ");
         return `<div class="hl-para-wrap">${inner}</div>`;
@@ -492,8 +503,14 @@
     state.popSeed = 1;
     state.popRewrite = null;
 
-    const tagCls = sent.tier === "high" ? "ai" : sent.tier === "medium" ? "uncertain" : "human";
-    const label = sent.tier === "high" ? `${sent.ai_percent}% Likely AI` : sent.tier === "medium" ? `${sent.ai_percent}% Mixed` : `${sent.ai_percent}% Likely Human`;
+    const tagCls = sent.tier === "high" ? "ai" : sent.tier === "medium" ? "uncertain" : sent.tier === "neutral" ? "" : "human";
+    const label = sent.tier === "high"
+      ? `${sent.ai_percent}% Likely AI`
+      : sent.tier === "medium"
+        ? `${sent.ai_percent}% Mixed`
+        : sent.tier === "neutral"
+          ? "Excluded Metadata"
+          : `${sent.ai_percent}% Likely Human`;
     $("pop-tag").className = `status-tag ${tagCls}`;
     $("pop-tag").textContent = label;
     $("pop-meta").textContent = `Passage ${sent.paragraph_index || 1} · ${sent.words} units`;
