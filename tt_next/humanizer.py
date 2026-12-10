@@ -134,7 +134,66 @@ _VOCAB_POOLS: list[tuple[str, tuple[str, ...]]] = [
     ("aesthetics", ("looks", "visual appeal")),
     ("asynchronous", ("async", "non-live")),
     ("accountability", ("ownership", "clear responsibility")),
+    ("seamless", ("smooth", "easy", "simple")),
+    ("seamlessly", ("smoothly", "easily")),
+    ("paramount", ("important", "key", "main")),
+    ("intricate", ("complex", "detailed", "tricky")),
+    ("ubiquitous", ("common", "everywhere", "widely used")),
+    ("bolster", ("support", "help", "boost")),
+    ("elucidate", ("explain", "show", "make clear")),
+    ("exemplify", ("show", "illustrate")),
+    ("delineate", ("outline", "describe", "show")),
+    ("mitigate", ("reduce", "lower", "limit")),
+    ("harness", ("use", "apply")),
+    ("indispensable", ("needed", "key", "important")),
+    ("holistic", ("overall", "full", "broad")),
+    ("meticulous", ("careful", "close")),
+    ("meticulously", ("carefully", "closely")),
+    ("transformative", ("major", "big")),
+    ("imperative", ("important", "needed")),
 ]
+
+
+def _destack_ai_clauses(sent: str, rng: random.Random) -> tuple[str, int]:
+    """Break AI's signature long ', -ing …, which …' stacked clauses into plain human sentences."""
+    words = sent.split()
+    if len(words) < 19:
+        return sent, 0
+    changes = 0
+
+    # 1. Split ", which <verb>" tail into a clean second sentence ("... . This ...")
+    m = re.search(r",\s+which\s+([a-z][^,;.!?]{18,}[.!?])$", sent)
+    if m and len(sent[: m.start()].split()) >= 10:
+        starter = rng.choice(("This ", "That ", "It "))
+        sent = sent[: m.start()] + ". " + starter + m.group(1)
+        changes += 1
+
+    # 2. Split AI participial tail (", ensuring/allowing/highlighting/resulting in ...")
+    if len(sent.split()) >= 20:
+        m2 = re.search(
+            r",\s+(ensuring|allowing|enabling|highlighting|making|providing|creating|leading\s+to|resulting\s+in)\s+([^.!?]{14,}[.!?])$",
+            sent,
+            re.IGNORECASE,
+        )
+        if m2 and len(sent[: m2.start()].split()) >= 10:
+            verb = m2.group(1).lower()
+            rest = m2.group(2)
+            bridge_map = {
+                "ensuring": "This makes sure ",
+                "allowing": "This lets ",
+                "enabling": "This lets ",
+                "highlighting": "This shows ",
+                "making": "This makes ",
+                "providing": "It also gives ",
+                "creating": "This creates ",
+                "leading to": "This leads to ",
+                "resulting in": "As a result, it leads to ",
+            }
+            bridge = bridge_map.get(verb, "This helps ")
+            sent = sent[: m2.start()] + ". " + bridge + rest
+            changes += 1
+
+    return sent, changes
 
 _CONTRACTIONS: list[tuple[str, str]] = [
     (r"\bit is\b", "it's"),
@@ -530,7 +589,18 @@ def _humanize_paragraph_rules(
         if c_hits:
             summary.append(f"Applied {c_hits} natural contraction(s)")
 
-    # Stage D: Sentence structure & burstiness
+    # Stage D: Sentence structure, AI clause de-stacking & burstiness
+    sents_raw = re.split(r"(?<=[.!?])\s+", masked)
+    destacked_sents: list[str] = []
+    destack_hits = 0
+    for s_item in sents_raw:
+        ds, dh = _destack_ai_clauses(s_item, rng)
+        destacked_sents.append(ds)
+        destack_hits += dh
+    if destack_hits:
+        masked = " ".join(destacked_sents)
+        summary.append(f"Split {destack_hits} stacked AI clause(s) (', -ing / , which')")
+
     masked, struct_hits = _restructure_sentences(masked, rng, mode=mode)
     if struct_hits:
         summary.append(f"Restructured {struct_hits} sentence/clause rhythm pattern(s)")
@@ -624,6 +694,10 @@ def _humanize_paragraph_llm(
 
     system = (
         f"{mode_prompt} {imp_prompt} {lang_hint}{retry_hint} "
+        "STYLE RULES: Never stack long ', -ing …, which …' clauses into one sentence—split them into "
+        "direct human patterns like 'It is [adj] that … because …' or two short sentences. "
+        "Use common everyday words and feel free to naturally repeat simple words (like 'use', 'show', 'important', 'problem') "
+        "instead of rotating through rare formal synonyms. "
         "CRITICAL: Keep every [[KEEP_n]] marker verbatim, exactly once, and in order. "
         "Never invent facts, numbers, or citations. Do not add rhetorical sign-offs like 'Got it?' or 'Right?'. "
         "Output ONLY the rewritten passage with no preamble or quotes."

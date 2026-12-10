@@ -219,6 +219,26 @@ _CITATION_RE = re.compile(
 )
 
 
+_AI_CLAUSE_STACK_RE = re.compile(
+    r",\s+(?:ensuring|highlighting|allowing|enabling|creating|resulting|making|providing|"
+    r"fostering|leading|offering|showing|demonstrating|emphasizing|underscoring|reflecting|"
+    r"facilitating|enhancing|driving|shaping|requiring|indicating|suggesting)\b[^.!?]{8,},"
+    r"\s+(?:which|thereby|whereby|while)\b",
+    re.IGNORECASE,
+)
+_AI_TAIL_PARTICIPLE_RE = re.compile(
+    r",\s+(?:ensuring|highlighting|allowing|enabling|resulting\s+in|fostering|underscoring|"
+    r"facilitating|demonstrating|emphasizing|thereby\s+\w+ing)\b",
+    re.IGNORECASE,
+)
+_RARE_AI_VOCAB_RE = re.compile(
+    r"\b(?:paramount|seamless|seamlessly|intricate|ubiquitous|bolster|elucidate|exemplify|"
+    r"delineate|mitigate|harness|indispensable|aforementioned|notwithstanding|holistic|"
+    r"meticulous|meticulously|nuanced|profound|transformative|synergy|imperative)\b",
+    re.IGNORECASE,
+)
+
+
 def _find_references_offset(text: str) -> int | None:
     """Locate the start of a References / Bibliography section, even in flattened PDF pastes."""
     n = len(text)
@@ -469,9 +489,24 @@ def _score_sentences_in_paragraph(
             blended = base
 
         delta = 0.0
+        pattern_note = ""
         if hits:
             delta += min(0.20, 0.08 * len(hits))
         if not is_cjk:
+            # Signature AI stacked clause pattern: "..., -ing ..., which ..." in long sentences
+            if n_units >= 22 and _AI_CLAUSE_STACK_RE.search(sent):
+                delta += 0.14
+                pattern_note = "Stacked AI clause pattern (', -ing …, which …') — split into shorter sentences"
+            elif n_units >= 24 and _AI_TAIL_PARTICIPLE_RE.search(sent):
+                delta += 0.08
+                pattern_note = "Long AI participial tail clause (', -ing …') — consider splitting"
+
+            rare_hits = _RARE_AI_VOCAB_RE.findall(sent)
+            if rare_hits:
+                delta += min(0.12, 0.06 * len(rare_hits))
+                if not pattern_note:
+                    pattern_note = f"Rare AI-favored vocabulary ({', '.join(dict.fromkeys(w.lower() for w in rare_hits[:2]))})"
+
             if re.search(r"\b(?:I'm|don't|can't|won't|didn't|wasn't|it's|that's|honestly|pretty much|kind of)\b", sent, re.I):
                 delta -= 0.14
             if sent and sent[0].islower():
@@ -485,17 +520,21 @@ def _score_sentences_in_paragraph(
                 delta -= 0.18
 
         sent_prob = max(0.03, min(0.98, blended + delta))
-        if para_cls == "Human-like" and not hits and (m_prob is None or m_prob < 0.65):
+        if para_cls == "Human-like" and not hits and not pattern_note and (m_prob is None or m_prob < 0.65):
             sent_prob = min(sent_prob, 0.44)
 
         tier = "high" if sent_prob >= 0.70 else ("medium" if sent_prob >= 0.44 else "low")
         reason = (
-            f"Contains AI-style phrasing ({', '.join(hits[:2])})"
-            if hits
+            pattern_note
+            if pattern_note
             else (
-                "High lexical predictability & uniform cadence"
-                if tier == "high"
-                else ("Moderate AI phrasing patterns" if tier == "medium" else "Natural human variation")
+                f"Contains AI-style phrasing ({', '.join(hits[:2])})"
+                if hits
+                else (
+                    "High lexical predictability & uniform cadence"
+                    if tier == "high"
+                    else ("Moderate AI phrasing patterns" if tier == "medium" else "Natural human variation")
+                )
             )
         )
         results.append({
