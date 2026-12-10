@@ -747,6 +747,80 @@ def _humanize_paragraph_llm(
     return restored, [f"Neural rewrite via {getattr(provider, 'name', 'local LLM')} ({mode}, round {round_num})"], safety_notes
 
 
+def _split_for_humanize(text: str) -> list[tuple[str, bool]]:
+    """Split a full document into [(chunk_text, should_rewrite), ...].
+
+    Automatically isolates References/Bibliography, Cover Page/Student Metadata,
+    and standalone Headings/Tables so they are preserved verbatim, and chunks
+    flattened PDF/Word pastes (>175 words) cleanly at sentence boundaries so
+    long essays are never truncated by LLM max_tokens.
+    """
+    from tt_next.explain import _classify_non_body_sentence, _find_references_offset
+
+    ref_start = _find_references_offset(text)
+    body = text[:ref_start] if ref_start is not None else text
+    tail = text[ref_start:] if ref_start is not None else ""
+
+    raw_parts = re.split(r"(\r?\n[ \t]*\r?\n+)", body)
+    chunks: list[tuple[str, bool]] = []
+
+    for part in raw_parts:
+        if not part.strip():
+            chunks.append((part, False))
+            continue
+
+        # Check if the whole short block is cover/header/table metadata
+        if len(part.split()) <= 55 and _classify_non_body_sentence(part, 0, None) is not None:
+            chunks.append((part, False))
+            continue
+
+        # If a single block is huge (>175 words, e.g. flattened PDF paste), split into ~125-word chunks
+        if len(part.split()) > 175:
+            lines = [ln for ln in part.split("\n") if ln.strip()]
+            if len(lines) >= 2:
+                buf: list[str] = []
+                buf_w = 0
+                for ln in lines:
+                    if len(ln.split()) <= 45 and _classify_non_body_sentence(ln, 0, None) is not None:
+                        if buf:
+                            chunks.append((" ".join(buf), True))
+                            chunks.append(("\n\n", False))
+                            buf, buf_w = [], 0
+                        chunks.append((ln, False))
+                        chunks.append(("\n\n", False))
+                        continue
+                    buf.append(ln)
+                    buf_w += len(ln.split())
+                    if buf_w >= 120:
+                        chunks.append((" ".join(buf), True))
+                        chunks.append(("\n\n", False))
+                        buf, buf_w = [], 0
+                if buf:
+                    chunks.append((" ".join(buf), True))
+            else:
+                sents = re.findall(r"[^.!?。！？]+[.!?。！？]*[\"”’」』)]*\s*", part) or [part]
+                buf_s: list[str] = []
+                buf_w = 0
+                for s_item in sents:
+                    buf_s.append(s_item.strip())
+                    buf_w += len(s_item.split())
+                    if buf_w >= 125:
+                        chunks.append((" ".join(buf_s), True))
+                        chunks.append(("\n\n", False))
+                        buf_s, buf_w = [], 0
+                if buf_s:
+                    chunks.append((" ".join(buf_s), True))
+        else:
+            chunks.append((part, True))
+
+    if tail:
+        if chunks and chunks[-1][0].strip():
+            chunks.append(("\n\n", False))
+        chunks.append((tail, False))
+
+    return chunks
+
+
 def humanize_text(
     text: str,
     *,
@@ -760,7 +834,7 @@ def humanize_text(
     max_rounds: int = 3,
     scorer: Any = None,
 ) -> dict[str, Any]:
-    """Humanize a multi-paragraph document, optionally running a Detect -> Rewrite -> Re-check loop."""
+    """Humanize a multi-paragraph document with smart chunking, metadata preservation & per-paragraph Auto-Loop."""
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Enter non-empty text to humanize.")
     if mode not in MODES:
@@ -769,84 +843,97 @@ def humanize_text(
         raise ValueError(f"Unsupported imperfections level. Choose from: {', '.join(IMPERFECTION_LEVELS)}.")
 
     locked_clean = [s.strip() for s in (locked or []) if isinstance(s, str) and s.strip()][:20]
-    parts = re.split(r"(\r?\n[ \t]*\r?\n+)", text)
-
-    def _run_once(round_num: int) -> tuple[str, list[str], list[str], str]:
-        rebuilt_parts: list[str] = []
-        all_changes: list[str] = []
-        all_notes: list[str] = []
-        para_idx = 0
-        used_engine = "local_humanizer_cpu"
-
-        for part in parts:
-            if not part.strip():
-                rebuilt_parts.append(part)
-                continue
-            para_idx += 1
-            if provider is not None:
-                used_engine = getattr(provider, "name", "local_llm")
-                revised, changes, notes = _humanize_paragraph_llm(
-                    part,
-                    mode=mode,
-                    imperfections=imperfections,
-                    locked=locked_clean,
-                    provider=provider,
-                    custom_instruction=custom_instruction,
-                    round_num=round_num,
-                )
-            else:
-                cjk_count = len(_CJK_RE.findall(part))
-                if cjk_count >= 12 and cjk_count >= len(re.findall(r"[A-Za-z]+", part)):
-                    revised, changes, notes = _humanize_cjk_paragraph(
-                        part,
-                        mode=mode,
-                        imperfections=imperfections,
-                        locked=locked_clean,
-                        seed=(seed + round_num - 1) * 97 + para_idx * 13,
-                    )
-                else:
-                    revised, changes, notes = _humanize_paragraph_rules(
-                        part,
-                        mode=mode,
-                        imperfections=imperfections,
-                        locked=locked_clean,
-                        seed=(seed + round_num - 1) * 97 + para_idx * 13,
-                    )
-            rebuilt_parts.append(revised)
-            all_changes.extend(changes)
-            all_notes.extend(notes)
-
-        return "".join(rebuilt_parts), list(dict.fromkeys(all_changes)), list(dict.fromkeys(all_notes)), used_engine
-
+    chunks = _split_for_humanize(text)
     rounds = max(1, min(3, int(max_rounds))) if (auto_loop and scorer is not None) else 1
-    best_text, best_changes, best_notes, used_engine = _run_once(1)
-    best_score = None
-    best_result = None
-    rounds_run = 1
 
-    if scorer is not None:
-        rep = scorer(best_text)
-        best_score = rep.get("model_risk_score")
-        best_result = rep.get("result")
-        for r_idx in range(2, rounds + 1):
-            if best_result == "Human-like" or (isinstance(best_score, (int, float)) and best_score <= 0.42):
-                break
-            try:
-                cand_text, cand_changes, cand_notes, _ = _run_once(r_idx)
-                rounds_run = r_idx
-                cand_rep = scorer(cand_text)
-                cand_score = cand_rep.get("model_risk_score")
-                if isinstance(cand_score, (int, float)) and (
-                    best_score is None or cand_score < best_score
-                ):
-                    best_text, best_changes, best_notes = cand_text, cand_changes, cand_notes
-                    best_score = cand_score
-                    best_result = cand_rep.get("result")
-            except ValueError:
+    def _rewrite_one_para(para: str, para_idx: int, round_num: int) -> tuple[str, list[str], list[str], str]:
+        if provider is not None:
+            used_eng = getattr(provider, "name", "local_llm")
+            revised, changes, notes = _humanize_paragraph_llm(
+                para,
+                mode=mode,
+                imperfections=imperfections,
+                locked=locked_clean,
+                provider=provider,
+                custom_instruction=custom_instruction,
+                round_num=round_num,
+            )
+            return revised, changes, notes, used_eng
+        cjk_count = len(_CJK_RE.findall(para))
+        if cjk_count >= 12 and cjk_count >= len(re.findall(r"[A-Za-z]+", para)):
+            revised, changes, notes = _humanize_cjk_paragraph(
+                para,
+                mode=mode,
+                imperfections=imperfections,
+                locked=locked_clean,
+                seed=(seed + round_num - 1) * 97 + para_idx * 13,
+            )
+        else:
+            revised, changes, notes = _humanize_paragraph_rules(
+                para,
+                mode=mode,
+                imperfections=imperfections,
+                locked=locked_clean,
+                seed=(seed + round_num - 1) * 97 + para_idx * 13,
+            )
+        return revised, changes, notes, "local_humanizer_cpu"
+
+    rebuilt_parts: list[str] = []
+    all_changes: list[str] = []
+    all_notes: list[str] = []
+    used_engine = "local_humanizer_cpu"
+    para_idx = 0
+    max_rounds_run = 1
+    preserved_meta = 0
+
+    for chunk_txt, should_rewrite in chunks:
+        if not should_rewrite:
+            rebuilt_parts.append(chunk_txt)
+            if chunk_txt.strip():
+                preserved_meta += 1
+            continue
+
+        para_idx += 1
+        # Per-paragraph smart Auto-Loop: keep already-human paragraphs untouched,
+        # and refine AI-like paragraphs up to `rounds` times keeping the lowest AI% version.
+        if rounds > 1 and scorer is not None and len(chunk_txt.split()) >= 25:
+            orig_rep = scorer(chunk_txt)
+            orig_sc = orig_rep.get("model_risk_score")
+            if isinstance(orig_sc, (int, float)) and orig_sc <= 0.38:
+                rebuilt_parts.append(chunk_txt)
                 continue
 
-    if rounds_run > 1:
-        best_changes.append(f"Auto-loop refined over {rounds_run} rounds (best score kept)")
+        best_p, best_c, best_n, used_engine = _rewrite_one_para(chunk_txt, para_idx, 1)
+        if rounds > 1 and scorer is not None and len(best_p.split()) >= 25:
+            p_rep = scorer(best_p)
+            best_sc = p_rep.get("model_risk_score")
+            best_res = p_rep.get("result")
+            for r_idx in range(2, rounds + 1):
+                if best_res == "Human-like" or (isinstance(best_sc, (int, float)) and best_sc <= 0.40):
+                    break
+                try:
+                    cand_p, cand_c, cand_n, _ = _rewrite_one_para(chunk_txt, para_idx, r_idx)
+                    max_rounds_run = max(max_rounds_run, r_idx)
+                    c_rep = scorer(cand_p)
+                    c_sc = c_rep.get("model_risk_score")
+                    if isinstance(c_sc, (int, float)) and (best_sc is None or c_sc < best_sc):
+                        best_p, best_c, best_n = cand_p, cand_c, cand_n
+                        best_sc = c_sc
+                        best_res = c_rep.get("result")
+                except ValueError:
+                    continue
+
+        rebuilt_parts.append(best_p)
+        all_changes.extend(best_c)
+        all_notes.extend(best_n)
+
+    best_text = "".join(rebuilt_parts)
+    best_changes = list(dict.fromkeys(all_changes))
+    best_notes = list(dict.fromkeys(all_notes))
+    if preserved_meta:
+        best_changes.append(f"Preserved {preserved_meta} cover/heading/reference block(s) verbatim")
+    if max_rounds_run > 1:
+        best_changes.append(f"Per-paragraph Auto-Loop refined up to {max_rounds_run} rounds (lowest AI% kept)")
 
     return {
         "original": text,
@@ -855,7 +942,7 @@ def humanize_text(
         "mode": mode,
         "imperfections": imperfections,
         "seed": seed,
-        "rounds_run": rounds_run,
+        "rounds_run": max_rounds_run,
         "engine": used_engine,
         "changes_summary": best_changes,
         "safety_notes": best_notes,
